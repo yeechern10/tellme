@@ -23,7 +23,7 @@ class KeywordShow(BaseModel):
     path: list[str] = Field(..., description="The path of the keyword")
 
 class EventShow(BaseModel):
-    event_id: UUID = Field(..., description="The UUID of the event")
+    # event_id: UUID = Field(..., description="The UUID of the event")
     title: str = Field(..., description="The title of the event")
     summary: str = Field(..., description="The summary of the event")
     published_at_range: tuple[SerializeDt, SerializeDt] = Field(..., description="The published range of the event")

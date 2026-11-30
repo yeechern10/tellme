@@ -4,6 +4,7 @@ from langchain.messages import SystemMessage, HumanMessage
 from psycopg.rows import dict_row
 from uuid import UUID
 import json
+from langfuse import observe
 
 from ..db.connect_db import connect_to_postgres
 from ..db.update_record import update_event_keywords
@@ -12,10 +13,12 @@ from ..packages import get_logger
 from ..domain import Event, Keyword
 from ..db.retrieve import get_event_keywords, get_event_similar_keywords
 from ..llm.prompts import get_prompt
-from ..llm.outputs import EventKeywordMatchingResult
+from ..llm.outputs import EventKeywordMatchingAgentResult
 from ..packages.raw_message_json import raw_message_json
+from ..llm.invoke import invoke_with_retries
+from ..packages.observability import get_langfuse_callback_for_current_span
 
-
+@observe(name="match_keywords_to_event")
 def match_keywords_to_event (
     event_id: UUID,
     event_dict: dict[UUID, Event],
@@ -24,6 +27,7 @@ def match_keywords_to_event (
     model_source: str,
     api_key: str,
     prompt_version: str,
+    max_retries: int = 5,
     logger: Logger = None
 ):
     if logger is None:
@@ -96,43 +100,25 @@ def match_keywords_to_event (
             logger.error(f"Unsupported model source: {model_source}")
         raise ValueError(f"Unsupported model source: {model_source}")
     
-    llm_client = llm_client.with_structured_output(EventKeywordMatchingResult, include_raw=True)
+    llm_client = llm_client.with_structured_output(EventKeywordMatchingAgentResult, include_raw=True)
     
     messages = [
         SystemMessage(content=sys_prompt),
         HumanMessage(content=json.dumps(content))
     ]
     
-    max_retries = 5
-    try_times = 0
     
-    while try_times < max_retries:
-        try:
-            response = llm_client.invoke(messages)
-            
-            raw_ai_message = raw_message_json(response["raw"])
-            parsed = response["parsed"]
-            parsing_error = response["parsing_error"]
-            
-            if parsing_error or not parsed:
-                if logger:
-                    logger.warning(f"Auto parsing error for event {event.id}: {parsing_error}. Raw AI message: {raw_ai_message}. Trying manual parsing.")
-                    parsed = EventKeywordMatchingResult.model_validate_json(raw_ai_message)
-                
-            break  # Exit the retry loop if parsing is successful
-            
-        except Exception as e:
-            try_times += 1
-            if logger:
-                logger.error(f"Error during LLM generation for event {event.id}: {e}. Retry {try_times}/{max_retries}")
-            continue
+    callback_handler = get_langfuse_callback_for_current_span()
+    validated = invoke_with_retries(
+        llm_client=llm_client,
+        messages=messages,
+        parse_fn=EventKeywordMatchingAgentResult.model_validate_json,
+        max_retries=max_retries,
+        callback_handler=callback_handler,
+        logger=logger
+    )
     
-    else:
-        if logger:
-            logger.error("Failed to get a valid response from the LLM after multiple attempts.")
-        raise Exception("Failed to get a valid response from the LLM after multiple attempts.")
-    
-    results = parsed.model_dump().get("keyword_matches", [])
+    results = validated.model_dump().get("keyword_matches", [])
     if not results:
         if logger:
             logger.warning(f"No keyword matches found for event {event.id}.")
@@ -176,5 +162,5 @@ def match_keywords_to_event (
                 )
                 
             if logger:
-                logger.warning(f"Reference ID {ref_id} not found in mapping for event {event.id}.")
+                logger.debug(f"Matched keyword {keyword_id} to event {event.id} with relevance score {result.get('relevance_score', 0.0)}.")
     

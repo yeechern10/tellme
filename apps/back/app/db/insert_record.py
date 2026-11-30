@@ -262,8 +262,12 @@ def insert_events_record(
         ))
         
         returned_event = cursor.fetchone()
-        if returned_event:
-            event.id = returned_event['id']       
+        if not returned_event or not returned_event.get('id'):
+            if logger:
+                logger.error(f"Failed to insert event {event.title}. No record returned.")
+            raise Exception(f"Failed to insert event {event.title}. No record returned.")
+            
+        event.id = returned_event['id']       
         
         return Event(**returned_event), True
     except errors.UniqueViolation as e:
@@ -283,9 +287,12 @@ def insert_events_record(
                         WHERE {conflict_condition}
                     """)
                     existing_record = new_cursor.fetchone()
-                    if logger:
-                        logger.debug(f"Existing record: {existing_record.get('title')} with ID {existing_record.get('id')}")
                     if existing_record:
+                        if logger:
+                            logger.debug(f"Existing record: {existing_record.get('title')} with ID {existing_record.get('id')}")
+                        
+                        event.id = existing_record['id']
+                        
                         existing_record['embedded'] = True if existing_record.get('embedding') is not None else False
                         return Event(**existing_record), False
                     

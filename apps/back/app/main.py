@@ -6,6 +6,7 @@ import uvicorn
 from .core.config import settings
 from .packages import get_logger
 from .api.v1 import api_router
+from .packages.observability import get_langfuse_client
 
 logger = get_logger(__name__)
 
@@ -19,8 +20,11 @@ async def lifespan(app: FastAPI):
         logger.error("CHAT_AGENT_API_KEY is not set. Please set it in the environment variables.")
         raise HTTPException(status_code=500, detail="CHAT_AGENT_API_KEY is not set.")
     
-    logger.info("All required API keys are set. Starting the application...")
+    logger.info("All required API keys are set. Initializing Langfuse...")
 
+    langfuse_client = get_langfuse_client()
+    
+    logger.info("Langfuse client initialized. Starting the application...")
     
     yield
 

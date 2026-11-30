@@ -22,13 +22,13 @@ class UncertainArticle(BaseModel):
     reason: str
 
 
-class FirstPassEventResolutionResult(BaseModel):
+class FirstPassEventResolutionAgentResult(BaseModel):
     match_candidate: List[MatchCandidate] = Field(default_factory=list)
     create_new: List[CreateNew] = Field(default_factory=list)
     uncertain_articles: List[UncertainArticle] = Field(default_factory=list)
     
     @model_validator(mode="after")
     def _not_all_empty(self):
-        if not (self.match_candidate or self.create_new or self.uncertain_articles or self.discarded_articles):
+        if not (self.match_candidate or self.create_new or self.uncertain_articles):
             raise ValueError("model returned an empty result; likely failed to process input")
         return self

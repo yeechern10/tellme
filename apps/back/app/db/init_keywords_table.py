@@ -7,6 +7,7 @@ from ..llm.embedding import embedding_keywords
 from ..db.connect_db import connect_to_postgres
 from ..db.insert_record import insert_keyword_record
 from ..domain import Keyword
+from ..core.paths import KEYWORDS_DATA_PATH
 
 def init_keywords_table():
     with connect_to_postgres() as conn:
@@ -30,7 +31,7 @@ def init_keywords_table():
 
 
 def insert_initial_keywords(logger=None):
-    topics_file_path = Path(__file__).parent.parent / "data" / "iptc_media_topics_with_synonyms.json"
+    topics_file_path = KEYWORDS_DATA_PATH
     
     keywords: dict[str,dict] = json.load(open(topics_file_path, "r", encoding="utf-8"))
     keywords = embedding_keywords(keywords)

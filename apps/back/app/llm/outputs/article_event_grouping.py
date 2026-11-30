@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, model_validator
-from typing import List, Literal
+from typing import List, Literal, Optional
 
 class EventGroup(BaseModel):
     group_ref: str = Field(description="Unique temporary identifier for the event group, e.g. 'G_1', 'G_2', ...")
@@ -23,7 +23,7 @@ class UncertainArticle(BaseModel):
     article_ref: str = Field(description="Reference of the article, e.g. 'A_4'.")
     reason: str = Field(description="Briefly explain why the title alone is insufficient to identify or group the article.")
 
-class EventGroupingResult(BaseModel):
+class EventGroupingAgentResult(BaseModel):
     event_groups: List[EventGroup] = Field(
         default_factory=list,
         description="Groups of articles that report the same specific event.",
@@ -42,3 +42,15 @@ class EventGroupingResult(BaseModel):
         if not (self.event_groups or self.non_event_articles or self.uncertain_articles):
             raise ValueError("model returned an empty result; likely failed to process input")
         return self
+
+
+class EventGroupingJudgerResult(BaseModel):
+    grouping_precision: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
+    grouping_recall: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
+    separation_quality: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
+    title_fidelity: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
+    evidence_fidelity: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
+    screening_quality: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
+    uncertain_appropriateness: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
+    summary: Optional[str] = Field(default='null', description="One or two sentences on the most important issue, if any.")
+    

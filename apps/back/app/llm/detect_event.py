@@ -10,15 +10,18 @@ from uuid import UUID
 import re
 from transformers import AutoTokenizer
 from psycopg.rows import dict_row
+from langfuse import observe
 
 from ..db.update_record import update_event_summary
 from ..db.connect_db import connect_to_postgres
 from ..db.insert_record import insert_events_record, insert_event_article_relationships
 from ..domain import Article, Event
 from ..packages import get_logger, raw_message_json
-from ..llm.prompts import get_prompt
-from ..llm.embedding import embedding_event
-from ..llm.outputs import EventGroupingResult, FirstPassEventResolutionResult, EventSummaryResult
+from .prompts import get_prompt
+from .embedding import embedding_event
+from .outputs import EventGroupingAgentResult, FirstPassEventResolutionAgentResult, EventSummaryAgentResult
+from .invoke import invoke_with_retries
+from ..packages import get_langfuse_client, get_langfuse_callback_for_current_span
 
 
 def json_default(o):
@@ -27,16 +30,20 @@ def json_default(o):
     raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
 
 
-
+@observe(name="group_articles_by_event")
 def group_articles_by_event(
     to_process_article_ids: set[UUID],
     articles_dict: dict,
     model_name,
     model_source,
     api_key,
+    prompt_version: str = "latest",
+    max_retries: int = 5,
     logger=None) -> tuple[dict, dict]:
     
-    system_prompt = get_prompt("article_event_grouping_agent", version="latest")
+    callback_handler = get_langfuse_callback_for_current_span()
+    
+    system_prompt = get_prompt("article_event_grouping_agent", version=prompt_version)
 
     article_list = []
     for id in to_process_article_ids:
@@ -63,52 +70,27 @@ def group_articles_by_event(
             api_key=api_key,
             num_ctx=16384,
             num_predict=8192,
+            reasoning=False
         )
     else:
         logger.error(f"Unsupported model source: {model_source}")
 
-    llm_client = llm_client.with_structured_output(EventGroupingResult, include_raw=True)
+    llm_client = llm_client.with_structured_output(EventGroupingAgentResult, include_raw=True)
     messages=[
         SystemMessage(content=system_prompt),
         HumanMessage(content=json.dumps(article_list, default=json_default))
     ]
 
-    max_retries = 5
-    try_times = 0
-    
-    while try_times < max_retries:
-        try:
-            response = llm_client.invoke(messages)
-            
-            raw_ai_message = raw_message_json(response["raw"])
-            parsed = response["parsed"]
-            parsing_error = response["parsing_error"]
-            
-            
-            if logger:
-                logger.debug(f"Raw AI message: {raw_ai_message}")
-                logger.debug(f"Parsed AI message: {parsed.model_dump() if parsed else None}")
-                logger.debug(f"Parsing error: {parsing_error}")
-            
-            if parsing_error or not parsed:
-                # If parsing fails, try to parse the raw AI message manually using Pydantic
-                validated = EventGroupingResult.model_validate_json(raw_ai_message)
-            else:
-                validated = parsed
-                
-            return validated.model_dump()
-        
-        except Exception as e:
-            try_times += 1
-            if logger:
-                logger.error(f"Error during event grouping: {e}, attempt {try_times} of {max_retries}")
+    validated = invoke_with_retries(
+        llm_client, messages,
+        parse_fn=EventGroupingAgentResult.model_validate_json,
+        max_retries=max_retries,
+        callback_handler=callback_handler,
+        logger=logger,
+    )
+    return validated.model_dump()
 
-            continue
-    else:
-            if logger:
-                logger.error("Failed to get a valid response from the LLM after multiple attempts.")
-            raise Exception("Failed to get a valid response from the LLM after multiple attempts.")
-
+@observe(name="event_resolution")
 def event_resolution(
     grouped_article_ids: list[UUID],
     similar_article_event_ids: list[UUID],
@@ -119,13 +101,17 @@ def event_resolution(
     model_source: str,
     api_key: str,
     prompt_version: str = "latest",
+    max_retries: int = 5,
     logger: Logger = None) -> dict:
     
+    callback_handler = get_langfuse_callback_for_current_span()
+
     sys_prompt = get_prompt("event_resolution_agent", version=prompt_version)
     
     article_list = [{
         "article_ref": articles_dict[article_id].ref_id,
         "title": articles_dict[article_id].title,
+        "snippet": articles_dict[article_id].snippet,
         "source_name": articles_dict[article_id].source,
         "published_at": articles_dict[article_id].published_at
     } for article_id in grouped_article_ids]
@@ -153,45 +139,24 @@ def event_resolution(
     }
     
     if model_source == "ollama":
-        llm_client = ChatOllama(model=model_name, api_key=api_key)
+        llm_client = ChatOllama(model=model_name, api_key=api_key, reasoning=False)
     else:
         logger.error(f"Unsupported model source: {model_source}")
       
-    llm_client = llm_client.with_structured_output(FirstPassEventResolutionResult, include_raw=True)
+    llm_client = llm_client.with_structured_output(FirstPassEventResolutionAgentResult, include_raw=True)
     messages=[
         SystemMessage(content=sys_prompt),
         HumanMessage(content=json.dumps(content, default=json_default))
     ]
     
-    max_retries = 5
-    try_times = 0
-    while try_times < max_retries:
-        try:
-            logger.debug(f"Sending event resolution request to LLM with content: {json.dumps(content, default=json_default)}")
-            response = llm_client.invoke(messages)
-            
-            raw_ai_message = raw_message_json(response["raw"])
-            parsed = response["parsed"]
-            parsing_error = response["parsing_error"]
-            
-            if parsing_error or not parsed:
-                # If parsing fails, try to parse the raw AI message manually using Pydantic
-                validated = FirstPassEventResolutionResult.model_validate_json(raw_ai_message)
-            else:
-                validated = parsed
-            
-            return validated.model_dump()
-            
-        except Exception as e:
-            try_times += 1
-            if logger:
-                logger.error(f"Error during first pass event resolution: {e}, attempt {try_times} of {max_retries}")
-
-            continue
-    else:
-        if logger:
-            logger.error("Failed to get a valid response from the LLM after multiple attempts.")
-        raise Exception("Failed to get a valid response from the LLM after multiple attempts.")
+    validated = invoke_with_retries(
+        llm_client, messages,
+        parse_fn=FirstPassEventResolutionAgentResult.model_validate_json,
+        max_retries=max_retries,
+        callback_handler=callback_handler,
+        logger=logger,
+    )
+    return validated.model_dump()
 
 
 
@@ -357,6 +322,7 @@ def get_published_at_range(
                     current_end = published_at
     return current_start, current_end
 
+@observe(name="event_summary")
 def event_summary(
     event_id: UUID|str,
     event_dict: dict[UUID|str, Event],
@@ -366,8 +332,13 @@ def event_summary(
     api_key: str,
     prompt_version: str = "latest",
     max_output_tokens: int = 1000,
+    max_retries: int = 5,
     logger: Logger = None
     ):
+    
+    callback_handler = get_langfuse_callback_for_current_span()
+
+    
     sys_prompt = get_prompt("event_summary_agent", version=prompt_version)
     
     event = event_dict.get(event_id)
@@ -379,9 +350,14 @@ def event_summary(
     
     new_article_ids = event.new_article_ids
     if not new_article_ids:
-        if logger:
-            logger.info(f"No new articles to summarize for event {event_id}.")
-        return None
+        if event.summary:   # if no new articles but event already has a summary, we can skip the summary generation
+            if logger:
+                logger.info(f"No new articles to summarize for event {event_id}.")
+            return None
+        else:
+            if logger:
+                logger.warning(f"No new articles to summarize for event {event_id}, and no existing summary found. Proceeding with summary generation using existing articles.")
+            new_article_ids = event.article_ids  # Use existing articles for summary generation
     
     contents = get_contents(
         article_ids=new_article_ids,
@@ -394,12 +370,12 @@ def event_summary(
     )
     
     if model_source == "ollama":
-        llm_client = ChatOllama(model=model_name, api_key=api_key, max_output_tokens=max_output_tokens)
+        llm_client = ChatOllama(model=model_name, api_key=api_key, max_output_tokens=max_output_tokens, reasoning=False)
     else:
         if logger:
             logger.error(f"Unsupported model source: {model_source}")
         raise ValueError(f"Unsupported model source: {model_source}")
-    llm_client = llm_client.with_structured_output(EventSummaryResult, include_raw=True)
+    llm_client = llm_client.with_structured_output(EventSummaryAgentResult, include_raw=True)
     
     for content_batch in contents:
         messages=[
@@ -408,51 +384,31 @@ def event_summary(
         ]
         
         
-        max_retries = 5
-        try_times = 0
-        while try_times < max_retries:
-            try:
-                response = llm_client.invoke(messages)
-                
-                raw_ai_message = raw_message_json(response["raw"])
-                parsed = response["parsed"]
-                parsing_error = response["parsing_error"]
-                
-                if parsing_error or not parsed:
-                    # If parsing fails, try to parse the raw AI message manually using Pydantic
-                    validated = EventSummaryResult.model_validate_json(raw_ai_message)
-                else:
-                    validated = parsed
-                
-                # Update the event summary and scores
-                event.summary = validated.summary
-                event.confidence_score = validated.confidence_score
-                event.importance_score = validated.importance_score
-                event.published_at_range_start, event.published_at_range_end = get_published_at_range(event, articles_dict, event.published_at_range_start, event.published_at_range_end)
+        validated = invoke_with_retries(
+            llm_client, messages,
+            parse_fn=EventSummaryAgentResult.model_validate_json,
+            max_retries=max_retries,
+            callback_handler=callback_handler,
+            logger=logger,
+        )
 
-                # Update article_ids with the new articles
-                event.article_ids.update(new_article_ids)
-                for article_id in new_article_ids:
-                    article = articles_dict.get(article_id)
-                    if article:
-                        event.articles[article_id] = article  # Add the article to the event's articles dictionary
+        # Update the event summary and scores
+        event.summary = validated.summary
+        event.confidence_score = validated.confidence_score
+        event.importance_score = validated.importance_score
+        event.published_at_range_start, event.published_at_range_end = get_published_at_range(event, articles_dict, event.published_at_range_start, event.published_at_range_end)
 
-                if logger:
-                    logger.info(f"Updated event {event_id} summary and scores from LLM.")
-                    logger.debug(f"Event {event_id} summary: {validated.summary} confidence score: {validated.confidence_score} importance score: {validated.importance_score}")
-                
-                break  # Exit the retry loop on success
-            
-            except Exception as e:
-                try_times += 1
-                if logger:
-                    logger.error(f"Error during event summary generation: {e}, attempt {try_times} of {max_retries}")
-                continue
-        else:
-            if logger:
-                logger.error("Failed to get a valid response from the LLM after multiple attempts.")
-            raise Exception("Failed to get a valid response from the LLM after multiple attempts.")
-    
+        # Update article_ids with the new articles
+        event.article_ids.update(new_article_ids)
+        for article_id in new_article_ids:
+            article = articles_dict.get(article_id)
+            if article:
+                event.articles[article_id] = article  # Add the article to the event's articles dictionary
+
+        if logger:
+            logger.info(f"Updated event {event_id} summary and scores from LLM.")
+            logger.debug(f"Event {event_id} summary: {validated.summary} confidence score: {validated.confidence_score} importance score: {validated.importance_score}")
+        
     
     # Embedding event title and summary for future vector search
     embedding_event(event)

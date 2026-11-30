@@ -14,10 +14,18 @@ from ..db.connect_db import connect_to_postgres
 from ..db.schema import TABLE_NAMES
 
 
-def retrieve_leaves_keywords_from_db():
+
+def retrieve_leaves_keywords_from_db() -> dict[UUID, Keyword]:
     with connect_to_postgres() as conn:
         cursor = conn.cursor(row_factory=dict_row)
-        cursor.execute(f"SELECT * FROM {TABLE_NAMES['keywords']} WHERE child_ids IS NULL")
+        cursor.execute(f'''SELECT *
+        FROM {TABLE_NAMES['keywords']} AS leaf
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM {TABLE_NAMES['keywords']} AS descendant
+            WHERE leaf.path @> descendant.path
+            AND leaf.path <> descendant.path
+        );''')
         keywords = cursor.fetchall()
         columns = [d[0] for d in cursor.description]
         keyword_dict = {}

@@ -1,0 +1,19 @@
+[project]
+name = "gradio-ui"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "yeeislazy", email = "yeechern10@outlook.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "gradio>=6.32.0",
+]
+
+[project.scripts]
+gradio-ui = "gradio_ui:main"
+
+[build-system]
+requires = ["uv_build>=0.12.21,<0.13.0"]
+build-backend = "uv_build"

@@ -21,17 +21,22 @@ def article_event_pipeline(
     language: str,
     article_event_grouping_model: str,
     article_event_grouping_model_source: str,
+    article_event_grouping_agent_prompt_version: str,
     article_event_grouping_model_api_key: str,
     event_resolution_model: str,
     event_resolution_model_source: str,
+    event_resolution_agent_prompt_version: str,
     event_resolution_model_api_key: str,
     event_summary_model: str,
     event_summary_model_source: str,
+    event_summary_agent_prompt_version: str,
     event_summary_model_api_key: str,
     event_summary_max_output_tokens: int,
     event_keyword_matching_model: str,
     event_keyword_matching_model_source: str,
+    event_keyword_matching_agent_prompt_version: str,
     event_keyword_matching_model_api_key: str,
+    max_retries: int = 5,
     log_level: int = INFO,
     logger: Optional[Logger]=None,
     ) -> list[Event]:
@@ -65,6 +70,7 @@ def article_event_pipeline(
         article_ref_id_map[ref] = article_id
         ARTICLES_DICT[article_id].ref_id = ref
 
+    existed_event_ids = set()
     same_batch_event_ids = set()
     
     logger.info(f"Collecting similar articles and related events from db.")
@@ -76,8 +82,9 @@ def article_event_pipeline(
                 logger.error(f"Article with ID {article_id} not found in ARTICLES_DICT.")
                 continue
             # check if articles related with events
-            existed_event_ids = get_article_event(cursor, article, EVENTS_DICT, logger=logger)
-            
+            existed_event_ids.update(get_article_event(cursor, article, EVENTS_DICT, logger=logger))
+
+            # check if articles have similar articles in the database
             same_batch_event_ids.update(existed_event_ids)
 
             # get event from similar articles
@@ -111,6 +118,8 @@ def article_event_pipeline(
         article_event_grouping_model,
         article_event_grouping_model_source,
         article_event_grouping_model_api_key,
+        prompt_version=article_event_grouping_agent_prompt_version,
+        max_retries=max_retries,
         logger=logger
     )
     
@@ -135,7 +144,7 @@ def article_event_pipeline(
                 group_article_ids.append(article_id)
                 
         
-        group_article_ids = [article_ref_id_map[ref] for ref in event_group['article_refs']]
+        # group_article_ids = [article_ref_id_map[ref] for ref in event_group['article_refs']]
         event_groups.append({
             "group_ref": event_group['group_ref'],
             "event_candidate_title": event_group['event_candidate_title'],
@@ -183,7 +192,8 @@ def article_event_pipeline(
             model_name=event_resolution_model,
             model_source=event_resolution_model_source,
             api_key=event_resolution_model_api_key,
-            prompt_version="latest",
+            prompt_version=event_resolution_agent_prompt_version,
+            max_retries=max_retries,
             logger=logger
         )
         
@@ -206,8 +216,10 @@ def article_event_pipeline(
                     "title": new_event["event_title"],
                     "article_ids": set([article_ref_id_map[ref] for ref in new_event["article_refs"]]),
                     "new_article_ids": set( [article_ref_id_map[ref] for ref in new_event["article_refs"]] ),
-                    "ref_id": new_event["temporary_event_id"]
+                    "ref_id": new_event_id
                 })
+                
+                event_ref_id_map[new_event_id] = new_event_id
                 
                 # add new_event_id to same_batch_event_ids to prevent creating same event for other groups in the same batch
                 same_batch_event_ids.add(new_event_id)
@@ -233,8 +245,9 @@ def article_event_pipeline(
             model_name=event_summary_model,
             model_source=event_summary_model_source,
             api_key=event_summary_model_api_key,
-            prompt_version="latest",
+            prompt_version=event_summary_agent_prompt_version,
             max_output_tokens=event_summary_max_output_tokens,
+            max_retries=max_retries,
             logger=logger
         )
 
@@ -250,7 +263,8 @@ def article_event_pipeline(
             model_name=event_keyword_matching_model,
             model_source=event_keyword_matching_model_source,
             api_key=event_keyword_matching_model_api_key,
-            prompt_version="latest",
+            prompt_version=event_keyword_matching_agent_prompt_version,
+            max_retries=max_retries,
             logger=logger
         )
     logger.info("Keyword matching to events completed.")
@@ -258,9 +272,32 @@ def article_event_pipeline(
     # Return event
     event_output : list[Event] = []
     for event_id in existed_event_ids | updated_event_ids| new_event_ids:
-        event_output.append(EVENTS_DICT.get(event_id))
+        event = EVENTS_DICT.get(event_id)
+        if event:
+            if event.id and event.title and event.summary and event.published_at_range and event.importance_score and event.keywords:
+                event_output.append(event)
+            else:
+                if logger:
+                    logger.error(f"Event with ID {event_id} is missing required attributes.")
+                    if not event.id:
+                        logger.error(f"Event with ID {event_id} has no id attribute.")
+                    if not event.title:
+                        logger.error(f"Event with ID {event_id} has no title attribute.")
+                    if not event.summary:
+                        logger.error(f"Event with ID {event_id} has no summary attribute.")
+                    if not event.published_at_range:
+                        logger.error(f"Event with ID {event_id} has no published_at_range attribute.")
+                    if not event.importance_score:
+                        logger.error(f"Event with ID {event_id} has no importance_score attribute.")
+                    if not event.keywords:
+                        logger.error(f"Event with ID {event_id} has no keywords attribute.")
+
+        else:
+            if logger:
+                logger.error(f"Event with ID {event_id} not found in EVENTS_DICT.")
     
-    logger.info(f"Pipeline completed. {len(event_output)} events generated.")
+    if logger:
+        logger.info(f"Pipeline completed. {len(event_output)} events generated.")
     
     return event_output
     

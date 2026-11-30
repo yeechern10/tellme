@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from langfuse import observe
 
 from ...core.config import Settings
 from ...schemas import EventRequest, KeywordShow, ArticleShow, EventResponse
@@ -14,12 +15,13 @@ class TaskCreated(BaseModel):
     status: str = "pending"
 
 @router.post("/events:build")
+@observe(name="build_events")
 async def build_events(
     payload: EventRequest,
     settings: Settings = Depends(get_settings),
 ):
     logger = get_logger("build_events", log_level=settings.LOG_LEVEL)
-    logger.info("Building events...")
+    logger.info("Building events...")    
     
     events = article_event_pipeline(
     search_api=settings.SEARCH_API,
@@ -29,17 +31,22 @@ async def build_events(
     language=payload.language,
     article_event_grouping_model=settings.ARTICLE_EVENT_GROUPING_AGENT_MODEL,
     article_event_grouping_model_source=settings.ARTICLE_EVENT_GROUPING_AGENT_SOURCE,
+    article_event_grouping_agent_prompt_version=settings.ARTICLE_EVENT_GROUPING_AGENT_PROMPT_VERSION,
     article_event_grouping_model_api_key=settings.article_event_grouping_api_key.get_secret_value(),
     event_resolution_model=settings.EVENT_RESOLUTION_AGENT_MODEL,
     event_resolution_model_source=settings.EVENT_RESOLUTION_AGENT_SOURCE,
+    event_resolution_agent_prompt_version=settings.EVENT_RESOLUTION_AGENT_PROMPT_VERSION,
     event_resolution_model_api_key=settings.event_resolution_api_key.get_secret_value(),
     event_summary_model=settings.EVENT_SUMMARY_AGENT_MODEL,
     event_summary_model_source=settings.EVENT_SUMMARY_AGENT_SOURCE,
+    event_summary_agent_prompt_version=settings.EVENT_SUMMARY_AGENT_PROMPT_VERSION,
     event_summary_model_api_key=settings.event_summary_api_key.get_secret_value(),
     event_summary_max_output_tokens=settings.EVENT_SUMMARY_MAX_OUTPUT_TOKENS,
+    event_keyword_matching_agent_prompt_version=settings.EVENT_KEYWORD_MATCHING_AGENT_PROMPT_VERSION,
     event_keyword_matching_model=settings.EVENT_KEYWORD_MATCHING_MODEL,
     event_keyword_matching_model_source=settings.EVENT_KEYWORD_MATCHING_MODEL_SOURCE,
     event_keyword_matching_model_api_key=settings.event_keyword_matching_api_key.get_secret_value(),
+    max_retries=settings.AGENT_MAX_RETRIES,
     log_level=settings.LOG_LEVEL,
     logger=logger
     )
@@ -55,7 +62,7 @@ async def build_events(
             ))
         
         response.append({
-            "event_id": str(event.id),
+            # "event_id": str(event.id),
             "title": event.title,
             "summary": event.summary,
             "published_at_range": event.published_at_range,

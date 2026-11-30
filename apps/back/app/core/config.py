@@ -1,11 +1,32 @@
 import os
 from pathlib import Path
-from pydantic import SecretStr
+from typing import ClassVar
+from pydantic import SecretStr, field_validator, ValidationInfo
 from pydantic_settings import BaseSettings, SettingsConfigDict
 import logging
+import re
 
-from .paths import ENV_PATH 
+from .paths import ENV_PATH , PROMPTS_DIR
 
+def _version_key(stem: str) -> tuple[int, int, int, int]:
+    """
+    Convert a version string into a tuple for sorting.
+    
+    Args:
+        stem (str): The stem of the filename, which is expected to be a version string.
+
+    Returns:
+        tuple[ is_semver(int), major(int), minor(int), patch(int)]: A tuple that can be used for sorting version strings.
+            - is_semver: 1 if the version string is a valid semantic version, 0 otherwise.
+            - major: The major version number.
+            - minor: The minor version number.
+            - patch: The patch version number.
+    """
+    m = re.fullmatch(r"v?(\d+)(?:\.(\d+))?(?:\.(\d+))?", stem.strip(), re.IGNORECASE)
+    if not m:
+        return (0, 0, 0, 0)  # Default to a low version if parsing fails
+    major, minor, patch = (int(g) if g is not None else 0 for g in m.groups())
+    return (1, major, minor, patch)
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -19,6 +40,21 @@ class Settings(BaseSettings):
     DESCRIPTION: str = "Backend API for TellMe application"
     LOG_LEVEL: int = logging.INFO 
     
+    # agent try times
+    AGENT_MAX_RETRIES: int = 50
+    
+    # agent prompt settings
+    CHAT_AGENT_PROMPT_VERSION: str = "latest"
+    ARTICLE_EVENT_GROUPING_AGENT_PROMPT_VERSION: str = "latest"
+    EVENT_RESOLUTION_AGENT_PROMPT_VERSION: str = "latest"
+    EVENT_SUMMARY_AGENT_PROMPT_VERSION: str = "latest"
+    EVENT_KEYWORD_MATCHING_AGENT_PROMPT_VERSION: str = "latest"
+    
+    ARTICLE_EVENT_GROUPING_JUDGER_PROMPT_VERSION: str = "latest"
+    EVENT_RESOLUTION_JUDGER_PROMPT_VERSION: str = "latest"
+    EVENT_SUMMARY_JUDGER_PROMPT_VERSION: str = "latest"
+    EVENT_KEYWORD_MATCHING_JUDGER_PROMPT_VERSION: str = "latest"
+
     # ---------- embedding ----------
     EMBEDDING_MODEL: str = "BAAI/bge-m3"
     EMBEDDING_BATCH_SIZE: int = 16
@@ -61,9 +97,32 @@ class Settings(BaseSettings):
     EVENT_KEYWORD_MATCHING_MODEL_SOURCE: str = "ollama"
     EVENT_KEYWORD_MATCHING_MODEL: str = "gemma4:e4b"
     EVENT_KEYWORD_MATCHING_MODEL_API_KEY: SecretStr | None = None
-
+    
+    ARTICLE_EVENT_GROUPING_JUDGER_SOURCE: str = "ollama"
+    ARTICLE_EVENT_GROUPING_JUDGER_MODEL: str = "gemma4:e4b"
+    ARTICLE_EVENT_GROUPING_JUDGER_API_KEY: SecretStr | None = None
+    
+    EVENT_RESOLUTION_JUDGER_SOURCE: str = "ollama"
+    EVENT_RESOLUTION_JUDGER_MODEL: str = "gemma4:e4b"
+    EVENT_RESOLUTION_JUDGER_API_KEY: SecretStr | None = None
+    
+    EVENT_SUMMARY_JUDGER_SOURCE: str = "ollama"
+    EVENT_SUMMARY_JUDGER_MODEL: str = "gemma4:e4b"
+    EVENT_SUMMARY_JUDGER_API_KEY: SecretStr | None = None
+    
+    EVENT_KEYWORD_MATCHING_JUDGER_SOURCE: str = "ollama"
+    EVENT_KEYWORD_MATCHING_JUDGER_MODEL: str = "gemma4:e4b"
+    EVENT_KEYWORD_MATCHING_JUDGER_API_KEY: SecretStr | None = None
+    
+    
     # ---------- misc ----------
     HF_TOKEN: SecretStr | None = None
+
+    # ---------- Langfuse ----------
+    LANGFUSE_SECRET_KEY: SecretStr | None = None
+    LANGFUSE_PUBLIC_KEY: SecretStr | None = None
+    LANGFUSE_BASE_URL: str = "https://jp.cloud.langfuse.com"
+    LANGFUSE_TRACING_ENABLED: bool = True
 
     @property
     def pg_connection_string(self) -> str:
@@ -114,6 +173,46 @@ class Settings(BaseSettings):
             self.event_keyword_matching_api_key,
         ]
         return all(key is not None for key in required_keys)
+    
+    _PROMPT_DIRS: ClassVar[dict[str, str]] = {
+    "CHAT_AGENT_PROMPT_VERSION": "chat_agent",
+    "ARTICLE_EVENT_GROUPING_AGENT_PROMPT_VERSION": "article_event_grouping_agent",
+    "EVENT_RESOLUTION_AGENT_PROMPT_VERSION": "event_resolution_agent",
+    "EVENT_SUMMARY_AGENT_PROMPT_VERSION": "event_summary_agent",
+    "EVENT_KEYWORD_MATCHING_AGENT_PROMPT_VERSION": "event_keyword_matching_agent",
+    }
+    
+    @staticmethod
+    def parse_prompt_version(v, prompt_dir: Path) -> str:
+        # If the version is "latest", find the latest version in the prompt directory
+        if isinstance(v, str) and v.lower() == "latest":
+            prompt_files = sorted(
+                prompt_dir.glob("*.txt"),
+                key=lambda f: _version_key(f.stem),
+                reverse=True,
+            )
+            if not prompt_files:
+                raise FileNotFoundError(f"No prompt files found in '{prompt_dir}'.")
+            
+            return prompt_files[0].stem
+            
+        # if a specific version is provided, check if it exists
+        elif isinstance(v, str):
+            prompt_file = prompt_dir / f"{v}.txt"
+            if not prompt_file.is_file():
+                raise FileNotFoundError(
+                    f"Prompt version '{v}' not found at '{prompt_file}'."
+                )
+            return v
+        else:
+            raise ValueError(f"Invalid version value: {v}")
+
+
+    @field_validator(*_PROMPT_DIRS, mode="before")
+    @classmethod
+    def parse_prompt_version_field(cls, v, info: ValidationInfo):
+        prompt_dir = PROMPTS_DIR / cls._PROMPT_DIRS[info.field_name]
+        return cls.parse_prompt_version(v, prompt_dir)
 
 settings = Settings()
 

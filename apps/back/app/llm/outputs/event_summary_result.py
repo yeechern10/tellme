@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import List
 
-class EventSummaryResult(BaseModel):
+class EventSummaryAgentResult(BaseModel):
     event_title: str = Field(
         description="The supplied event title, preserved unless the articles clearly support a more accurate concise title.",
     )
