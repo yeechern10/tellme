@@ -133,6 +133,7 @@ def match_keywords_to_event (
             agent_input=json.dumps(content),
             agent_output=validated.model_dump_json(),
             trace_id=get_client().get_current_trace_id(),
+            observation_id=get_client().get_current_observation_id(),
             judger_name="event_keyword_matching_judger",
             # output_schema=EventKeywordMatchingJudgerResult,
             output_schema=SimpleJudgerResult,

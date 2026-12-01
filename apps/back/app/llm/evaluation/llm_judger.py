@@ -13,6 +13,7 @@ def score_agent_output(
     agent_input: str,
     agent_output: str,
     trace_id: str,
+    observation_id: str,
     judger_name: str,
     output_schema: type[T],
     model_name: str,
@@ -55,6 +56,7 @@ def score_agent_output(
         if isinstance(value, (float, int)):
             get_client().create_score(
                 trace_id=trace_id,
+                observation_id=observation_id,
                 name=f"{judger_name}.{key}",
                 value= round(value, 2),
                 data_type="NUMERIC",

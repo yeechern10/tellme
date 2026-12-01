@@ -198,7 +198,7 @@ def fetch_article_content(
     success = False
     if try_time > 5:
         if logger:
-            logger.error(f"Failed to fetch article content from {url} after 5 attempts. Last error: {error_msg}")
+            logger.warning(f"Failed to fetch article content from {url} after 5 attempts. Last error: {error_msg}")
         return error_msg, success
     
     try:
