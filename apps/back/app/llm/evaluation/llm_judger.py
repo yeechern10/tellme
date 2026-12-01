@@ -38,28 +38,31 @@ def score_agent_output(
     agent_input: {agent_input}
     agent_output: {agent_output}
     """
+    try:
+        result =  invoke_with_retries.__wrapped__(
+            llm_client=llm_client,
+            messages=[SystemMessage(content=prompt), HumanMessage(content=content)],
+            parse_fn= output_schema.model_validate_json,
+            max_retries=max_retries,
+            callback_handler=None,
+            logger=logger
+        ).model_dump()
     
-    result =  invoke_with_retries.__wrapped__(
-        llm_client=llm_client,
-        messages=[SystemMessage(content=prompt), HumanMessage(content=content)],
-        parse_fn= output_schema.model_validate_json,
-        max_retries=max_retries,
-        callback_handler=None,
-        logger=logger
-    ).model_dump()
-    
-    
-    for key, value in result.items():
-        if value is None or isinstance(value, bool):
-            continue  # skip None and bool
         
-        if isinstance(value, (float, int)):
-            get_client().create_score(
-                trace_id=trace_id,
-                observation_id=observation_id,
-                name=f"{judger_name}.{key}",
-                value= round(value, 2),
-                data_type="NUMERIC",
-                score_id=f"{trace_id}-{judger_name}.{key}",
-                metadata={"model_name": model_name, "model_source": model_source, "prompt_version": prompt_version}
-            )
+        for key, value in result.items():
+            if value is None or isinstance(value, bool):
+                continue  # skip None and bool
+            
+            if isinstance(value, (float, int)):
+                get_client().create_score(
+                    trace_id=trace_id,
+                    observation_id=observation_id,
+                    name=f"{judger_name}.{key}",
+                    value= round(value, 2),
+                    data_type="NUMERIC",
+                    score_id=f"{trace_id}-{judger_name}.{key}",
+                    metadata={"model_name": model_name, "model_source": model_source, "prompt_version": prompt_version}
+                )
+    except Exception as e:
+        if logger:
+            logger.error(f"Failed to score agent output for judger {judger_name}: {e}")
