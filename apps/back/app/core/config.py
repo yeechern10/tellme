@@ -180,6 +180,10 @@ class Settings(BaseSettings):
     "EVENT_RESOLUTION_AGENT_PROMPT_VERSION": "event_resolution_agent",
     "EVENT_SUMMARY_AGENT_PROMPT_VERSION": "event_summary_agent",
     "EVENT_KEYWORD_MATCHING_AGENT_PROMPT_VERSION": "event_keyword_matching_agent",
+    "ARTICLE_EVENT_GROUPING_JUDGER_PROMPT_VERSION": "article_event_grouping_judger",
+    "EVENT_RESOLUTION_JUDGER_PROMPT_VERSION": "event_resolution_judger",
+    "EVENT_SUMMARY_JUDGER_PROMPT_VERSION": "event_summary_judger",
+    "EVENT_KEYWORD_MATCHING_JUDGER_PROMPT_VERSION": "event_keyword_matching_judger",
     }
     
     @staticmethod

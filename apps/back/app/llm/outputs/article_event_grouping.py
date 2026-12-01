@@ -54,3 +54,29 @@ class EventGroupingJudgerResult(BaseModel):
     uncertain_appropriateness: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
     summary: Optional[str] = Field(default='null', description="One or two sentences on the most important issue, if any.")
     
+    overall_score: Optional[float] = Field(default=None, ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
+    
+    @model_validator(mode='after')
+    def compute_overall_score(cls, values):
+        # Compute the overall score as the average of all dimension scores
+        dimension_scores = [
+            values.get('grouping_precision'),
+            values.get('grouping_recall'),
+            values.get('separation_quality'),
+            values.get('title_fidelity'),
+            values.get('evidence_fidelity'),
+            values.get('screening_quality'),
+            values.get('uncertain_appropriateness')
+        ]
+        
+        # Filter out None values in case any dimension score is missing
+        valid_scores = [score for score in dimension_scores if score is not None]
+        
+        if valid_scores:
+            overall_score = sum(valid_scores) / len(valid_scores)
+        else:
+            overall_score = None
+        
+        values['overall_score'] = overall_score
+        return values
+    

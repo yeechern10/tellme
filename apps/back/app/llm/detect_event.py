@@ -11,6 +11,7 @@ import re
 from transformers import AutoTokenizer
 from psycopg.rows import dict_row
 from langfuse import observe
+from fastapi import BackgroundTasks
 
 from ..db.update_record import update_event_summary
 from ..db.connect_db import connect_to_postgres
@@ -19,9 +20,10 @@ from ..domain import Article, Event
 from ..packages import get_logger, raw_message_json
 from .prompts import get_prompt
 from .embedding import embedding_event
-from .outputs import EventGroupingAgentResult, FirstPassEventResolutionAgentResult, EventSummaryAgentResult
+from .outputs import EventGroupingAgentResult, EventResolutionAgentResult, EventSummaryAgentResult
 from .invoke import invoke_with_retries
 from ..packages import get_langfuse_client, get_langfuse_callback_for_current_span
+from .evaluation.llm_judger import score_agent_output
 
 
 def json_default(o):
@@ -88,6 +90,9 @@ def group_articles_by_event(
         callback_handler=callback_handler,
         logger=logger,
     )
+    
+    #
+    
     return validated.model_dump()
 
 @observe(name="event_resolution")
@@ -143,7 +148,7 @@ def event_resolution(
     else:
         logger.error(f"Unsupported model source: {model_source}")
       
-    llm_client = llm_client.with_structured_output(FirstPassEventResolutionAgentResult, include_raw=True)
+    llm_client = llm_client.with_structured_output(EventResolutionAgentResult, include_raw=True)
     messages=[
         SystemMessage(content=sys_prompt),
         HumanMessage(content=json.dumps(content, default=json_default))
@@ -151,7 +156,7 @@ def event_resolution(
     
     validated = invoke_with_retries(
         llm_client, messages,
-        parse_fn=FirstPassEventResolutionAgentResult.model_validate_json,
+        parse_fn=EventResolutionAgentResult.model_validate_json,
         max_retries=max_retries,
         callback_handler=callback_handler,
         logger=logger,
@@ -391,6 +396,8 @@ def event_summary(
             callback_handler=callback_handler,
             logger=logger,
         )
+        
+        
 
         # Update the event summary and scores
         event.summary = validated.summary

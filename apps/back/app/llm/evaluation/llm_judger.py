@@ -1,3 +1,4 @@
+from typing import TypeVar, Callable
 from langchain_ollama import ChatOllama
 from langchain.messages import SystemMessage, HumanMessage
 from pydantic import BaseModel
@@ -6,12 +7,14 @@ from langfuse import get_client
 from ..invoke import invoke_with_retries
 from ..prompts import get_prompt
 
+T = TypeVar("T", bound=BaseModel)
+
 def score_agent_output(
     input: str,
     output: str,
     trace_id: str,
     judger_name: str,
-    output_schema: BaseModel,
+    output_schema: Callable[..., T],
     model_name: str,
     model_source: str,
     prompt_version: str,
@@ -31,8 +34,8 @@ def score_agent_output(
     prompt = get_prompt(judger_name, version=prompt_version)
     
     content = f"""
-    input: {input}
-    output: {output}
+    agent_input: {input}
+    agent_output: {output}
     """
     
     result =  invoke_with_retries(
