@@ -1,3 +1,5 @@
+from fastapi import BackgroundTasks
+from langchain_huggingface import HuggingFaceEmbeddings
 import pandas as pd
 from typing import Optional, Literal
 from logging import Logger, INFO, DEBUG
@@ -36,8 +38,27 @@ def article_event_pipeline(
     event_keyword_matching_model_source: str,
     event_keyword_matching_agent_prompt_version: str,
     event_keyword_matching_model_api_key: str,
-    max_retries: int = 5,
+    agent_max_retries: int = 5,
     log_level: int = INFO,
+    background_tasks: Optional[BackgroundTasks] = None,
+    article_event_grouping_judger_model: Optional[str] = None,
+    article_event_grouping_judger_model_source: Optional[str] = None,
+    article_event_grouping_judger_api_key: Optional[str] = None,
+    article_event_grouping_judger_prompt_version: Optional[str] = None,
+    event_resolution_judger_model: Optional[str] = None,
+    event_resolution_judger_model_source: Optional[str] = None,
+    event_resolution_judger_api_key: Optional[str] = None,
+    event_resolution_judger_prompt_version: Optional[str] = None,
+    event_summary_judger_model: Optional[str] = None,
+    event_summary_judger_model_source: Optional[str] = None,
+    event_summary_judger_api_key: Optional[str] = None,
+    event_summary_judger_prompt_version: Optional[str] = None,
+    event_keyword_matching_judger_model: Optional[str] = None,
+    event_keyword_matching_judger_model_source: Optional[str] = None,
+    event_keyword_matching_judger_api_key: Optional[str] = None,
+    event_keyword_matching_judger_prompt_version: Optional[str] = None,
+    judger_max_retries: int = 5,
+    embedding_model: Optional[HuggingFaceEmbeddings] = None,
     logger: Optional[Logger]=None,
     ) -> list[Event]:
     if logger is None:
@@ -55,6 +76,7 @@ def article_event_pipeline(
         query_list=query_list,
         time_range=time_range,
         language=language,
+        embedding_model=embedding_model,
         logger=logger
     )
     
@@ -114,12 +136,18 @@ def article_event_pipeline(
     # group retrived articles
     group_result = group_articles_by_event(
         to_process_article_ids,
-        ARTICLES_DICT,
-        article_event_grouping_model,
-        article_event_grouping_model_source,
-        article_event_grouping_model_api_key,
-        prompt_version=article_event_grouping_agent_prompt_version,
-        max_retries=max_retries,
+        articles_dict=ARTICLES_DICT,
+        agent_model_name =article_event_grouping_model,
+        agent_model_source=article_event_grouping_model_source,
+        agent_api_key=article_event_grouping_model_api_key,
+        agent_prompt_version=article_event_grouping_agent_prompt_version,
+        agent_max_retries=agent_max_retries,
+        background_tasks=background_tasks,
+        judger_model_name=article_event_grouping_judger_model,
+        judger_model_source=article_event_grouping_judger_model_source,
+        judger_api_key=article_event_grouping_judger_api_key,
+        judger_prompt_version=article_event_grouping_judger_prompt_version,
+        judger_max_retries=judger_max_retries,
         logger=logger
     )
     
@@ -189,11 +217,17 @@ def article_event_pipeline(
             same_batch_event_ids=same_batch_event_ids,
             articles_dict=ARTICLES_DICT,
             events_dict=EVENTS_DICT,
-            model_name=event_resolution_model,
-            model_source=event_resolution_model_source,
-            api_key=event_resolution_model_api_key,
-            prompt_version=event_resolution_agent_prompt_version,
-            max_retries=max_retries,
+            agent_model_name=event_resolution_model,
+            agent_model_source=event_resolution_model_source,
+            agent_api_key=event_resolution_model_api_key,
+            agent_prompt_version=event_resolution_agent_prompt_version,
+            agent_max_retries=agent_max_retries,
+            background_tasks=background_tasks,
+            judger_model_name=event_resolution_judger_model,
+            judger_model_source=event_resolution_judger_model_source,
+            judger_api_key=event_resolution_judger_api_key,
+            judger_prompt_version=event_resolution_judger_prompt_version,
+            judger_max_retries=judger_max_retries,
             logger=logger
         )
         
@@ -242,12 +276,19 @@ def article_event_pipeline(
             event_id=event_id,
             event_dict=EVENTS_DICT,
             articles_dict=ARTICLES_DICT,
-            model_name=event_summary_model,
-            model_source=event_summary_model_source,
-            api_key=event_summary_model_api_key,
-            prompt_version=event_summary_agent_prompt_version,
+            agent_model_name=event_summary_model,
+            agent_model_source=event_summary_model_source,
+            agent_api_key=event_summary_model_api_key,
+            agent_prompt_version=event_summary_agent_prompt_version,
             max_output_tokens=event_summary_max_output_tokens,
-            max_retries=max_retries,
+            agent_max_retries=agent_max_retries,
+            background_tasks=background_tasks,
+            judger_model_name=event_summary_judger_model,
+            judger_model_source=event_summary_judger_model_source,
+            judger_api_key=event_summary_judger_api_key,
+            judger_prompt_version=event_summary_judger_prompt_version,
+            judger_max_retries=judger_max_retries,
+            embedding_model=embedding_model,
             logger=logger
         )
 
@@ -260,11 +301,17 @@ def article_event_pipeline(
             event_id=event_id,
             event_dict=EVENTS_DICT,
             keywords_dict=KEYWORDS_DICT,
-            model_name=event_keyword_matching_model,
-            model_source=event_keyword_matching_model_source,
-            api_key=event_keyword_matching_model_api_key,
-            prompt_version=event_keyword_matching_agent_prompt_version,
-            max_retries=max_retries,
+            agent_model_name=event_keyword_matching_model,
+            agent_model_source=event_keyword_matching_model_source,
+            agent_api_key=event_keyword_matching_model_api_key,
+            agent_prompt_version=event_keyword_matching_agent_prompt_version,
+            agent_max_retries=agent_max_retries,
+            background_tasks=background_tasks,
+            judger_model_name=event_keyword_matching_judger_model,
+            judger_model_source=event_keyword_matching_judger_model_source,
+            judger_api_key=event_keyword_matching_judger_api_key,
+            judger_prompt_version=event_keyword_matching_judger_prompt_version,
+            judger_max_retries=judger_max_retries,
             logger=logger
         )
     logger.info("Keyword matching to events completed.")

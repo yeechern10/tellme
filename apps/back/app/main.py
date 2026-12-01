@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException
 from contextlib import asynccontextmanager
 import uvicorn
-
+from langchain_huggingface import HuggingFaceEmbeddings
 
 from .core.config import settings
 from .packages import get_logger
@@ -24,7 +24,17 @@ async def lifespan(app: FastAPI):
 
     langfuse_client = get_langfuse_client()
     
-    logger.info("Langfuse client initialized. Starting the application...")
+    logger.info("Langfuse client initialized. Loading HuggingFace embedding model...")
+    
+    app.state.embedding_model = HuggingFaceEmbeddings(
+        model_name=settings.EMBEDDING_MODEL,
+        encode_kwargs={
+            "normalize_embeddings": True,
+            "batch_size": settings.EMBEDDING_BATCH_SIZE,
+        }
+    )
+    
+    logger.info("HuggingFace embedding model loaded successfully. Starting the FastAPI application...")
     
     yield
 

@@ -5,6 +5,8 @@ from psycopg.rows import dict_row
 from uuid import UUID
 import json
 from langfuse import observe
+from fastapi import BackgroundTasks
+from langfuse import get_client
 
 from ..db.connect_db import connect_to_postgres
 from ..db.update_record import update_event_keywords
@@ -13,9 +15,10 @@ from ..packages import get_logger
 from ..domain import Event, Keyword
 from ..db.retrieve import get_event_keywords, get_event_similar_keywords
 from ..llm.prompts import get_prompt
-from ..llm.outputs import EventKeywordMatchingAgentResult
+from ..llm.outputs import EventKeywordMatchingAgentResult, EventKeywordMatchingJudgerResult, SimpleJudgerResult
 from ..packages.raw_message_json import raw_message_json
 from ..llm.invoke import invoke_with_retries
+from ..llm.evaluation.llm_judger import score_agent_output
 from ..packages.observability import get_langfuse_callback_for_current_span
 
 @observe(name="match_keywords_to_event")
@@ -23,11 +26,17 @@ def match_keywords_to_event (
     event_id: UUID,
     event_dict: dict[UUID, Event],
     keywords_dict: dict[UUID, Keyword],
-    model_name: str,
-    model_source: str,
-    api_key: str,
-    prompt_version: str,
-    max_retries: int = 5,
+    agent_model_name: str,
+    agent_model_source: str,
+    agent_api_key: str,
+    agent_prompt_version: str,
+    agent_max_retries: int = 5,
+    background_tasks = None,
+    judger_model_name: str = None,
+    judger_model_source: str = None,
+    judger_api_key: str = None,
+    judger_prompt_version: str = None,
+    judger_max_retries: int = 5,
     logger: Logger = None
 ):
     if logger is None:
@@ -71,7 +80,7 @@ def match_keywords_to_event (
     if logger:
         logger.debug(f"Event {event.id} has keyworeds {keyword_ref_id_map.keys()}.")
 
-    sys_prompt = get_prompt("event_keyword_matching_agent", version=prompt_version)
+    sys_prompt = get_prompt("event_keyword_matching_agent", version=agent_prompt_version)
     
     content = {
         "event":{
@@ -93,12 +102,12 @@ def match_keywords_to_event (
 
     if logger:
         logger.info(f"Matching keywords for event {event.id} with {len(keyword_ids)} candidate keywords.")
-    if model_source == 'ollama':
-        llm_client = ChatOllama(model=model_name, api_key=api_key)
+    if agent_model_source == 'ollama':
+        llm_client = ChatOllama(model=agent_model_name)
     else:
         if logger:
-            logger.error(f"Unsupported model source: {model_source}")
-        raise ValueError(f"Unsupported model source: {model_source}")
+            logger.error(f"Unsupported model source: {agent_model_source}")
+        raise ValueError(f"Unsupported model source: {agent_model_source}")
     
     llm_client = llm_client.with_structured_output(EventKeywordMatchingAgentResult, include_raw=True)
     
@@ -113,10 +122,27 @@ def match_keywords_to_event (
         llm_client=llm_client,
         messages=messages,
         parse_fn=EventKeywordMatchingAgentResult.model_validate_json,
-        max_retries=max_retries,
+        max_retries=agent_max_retries,
         callback_handler=callback_handler,
         logger=logger
     )
+    
+    if background_tasks and judger_model_name and judger_model_source:
+        background_tasks.add_task(
+            score_agent_output,
+            agent_input=json.dumps(content),
+            agent_output=validated.model_dump_json(),
+            trace_id=get_client().get_current_trace_id(),
+            judger_name="event_keyword_matching_judger",
+            # output_schema=EventKeywordMatchingJudgerResult,
+            output_schema=SimpleJudgerResult,
+            model_name=judger_model_name,
+            model_source=judger_model_source,
+            api_key=judger_api_key,
+            prompt_version=judger_prompt_version,
+            max_retries=judger_max_retries,
+            logger=logger
+        )
     
     results = validated.model_dump().get("keyword_matches", [])
     if not results:

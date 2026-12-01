@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
 from psycopg.rows import dict_row
+from langchain_huggingface import HuggingFaceEmbeddings
 
+from ..core.config import settings
 from ..packages import get_logger
 from ..llm.embedding import embedding_keywords
 from ..db.connect_db import connect_to_postgres
@@ -30,11 +32,12 @@ def init_keywords_table():
         conn.commit()
 
 
-def insert_initial_keywords(logger=None):
+
+def insert_initial_keywords(embedding_model: HuggingFaceEmbeddings, logger=None):
     topics_file_path = KEYWORDS_DATA_PATH
     
     keywords: dict[str,dict] = json.load(open(topics_file_path, "r", encoding="utf-8"))
-    keywords = embedding_keywords(keywords)
+    keywords = embedding_keywords(keywords, embedding_model)
     pending = {source_id for source_id, kw in keywords.items() if not kw.get("id")}
     with connect_to_postgres() as conn:
         cursor = conn.cursor(row_factory=dict_row)
@@ -79,8 +82,14 @@ def main():
     # changed to use .sql file for schema creation
     # init_keywords_table()
     logger = get_logger("init_keywords_table")
-    
-    insert_initial_keywords(logger=logger)
+    embedding_model = HuggingFaceEmbeddings(
+        model_name=settings.EMBEDDING_MODEL,
+        encode_kwargs={
+            "normalize_embeddings": True,
+            "batch_size": settings.EMBEDDING_BATCH_SIZE,
+        }
+    )
+    insert_initial_keywords(embedding_model=embedding_model, logger=logger)
     
 if __name__ == "__main__":
     main()

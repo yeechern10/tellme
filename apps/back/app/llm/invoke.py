@@ -2,7 +2,7 @@ from langfuse import observe, Langfuse, get_client
 from langfuse.langchain.CallbackHandler import LangchainCallbackHandler
 from langchain_core.messages import SystemMessage, HumanMessage
 from pydantic import BaseModel
-from typing import Callable, TypeVar
+from typing import Callable, Optional, TypeVar
 
 from ..packages import raw_message_json
 from .prompts import get_prompt
@@ -12,14 +12,16 @@ T = TypeVar("T", bound=BaseModel)
 
 def _single_attempt(attempt, llm_client, messages, parse_fn, callback_handler,logger=None):
     get_client().update_current_span(metadata={"attempt": attempt})
-    
-    response = llm_client.invoke(messages,config={"callbacks": [callback_handler]})
+    if callback_handler:
+        response = llm_client.invoke(messages,config={"callbacks": [callback_handler]})
+    else:
+        response = llm_client.invoke(messages)
     raw_ai_message = raw_message_json(response["raw"])
     parsed = response["parsed"]
     parsing_error = response["parsing_error"]
     
     if logger:
-        logger.debug(f"{get_client().current_span.id} response for attempt {attempt}: {raw_ai_message}")
+        logger.debug(f"{get_client().get_current_trace_id()}: response for attempt {attempt}: {raw_ai_message}")
         
     if parsing_error or not parsed:
         if logger:
@@ -35,7 +37,7 @@ def invoke_with_retries(
     messages: list[SystemMessage | HumanMessage],
     parse_fn: Callable[..., T],
     max_retries: int,
-    callback_handler: LangchainCallbackHandler,
+    callback_handler: Optional[LangchainCallbackHandler] = None,
     logger=None) -> T:
     for attempt in range(1, max_retries + 1):
         try:

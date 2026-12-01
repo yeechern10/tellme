@@ -1,11 +1,17 @@
-from .article_event_grouping import EventGroupingResult
-from .event_keyword_matching import EventKeywordMatchingResult
-from .event_resolution import FirstPassEventResolutionResult
-from .event_summary_result import EventSummaryResult
+from .article_event_grouping import EventGroupingAgentResult, EventGroupingJudgerResult
+from .event_keyword_matching import EventKeywordMatchingAgentResult, EventKeywordMatchingJudgerResult
+from .event_resolution import EventResolutionAgentResult, EventResolutionJudgerResult
+from .event_summary_result import EventSummaryAgentResult, EventSummaryJudgerResult
+from .simple_judger import SimpleJudgerResult
 
 __all__ = [
-    "EventGroupingResult",
-    "EventKeywordMatchingResult",
-    "FirstPassEventResolutionResult",
-    "EventSummaryResult"
+    "EventGroupingAgentResult",
+    "EventGroupingJudgerResult",
+    "EventKeywordMatchingAgentResult",
+    "EventKeywordMatchingJudgerResult",
+    "EventResolutionAgentResult",
+    "EventResolutionJudgerResult",
+    "EventSummaryAgentResult",
+    "EventSummaryJudgerResult",
+    "SimpleJudgerResult",
 ]

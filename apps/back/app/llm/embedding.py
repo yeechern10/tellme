@@ -26,18 +26,10 @@ def keyword_dicts_to_text(keyword_dicts):
         keywords_texts.append(text)
     return keywords_texts
 
-def embedding_keywords(keyword_dicts) -> dict[UUID, dict]:
+def embedding_keywords(keyword_dicts, embedding_model:HuggingFaceEmbeddings) -> dict[UUID, dict]:
     keywords_texts = keyword_dicts_to_text(keyword_dicts)
     
-    embedding = HuggingFaceEmbeddings(
-        model_name=settings.EMBEDDING_MODEL,
-        encode_kwargs={
-            "normalize_embeddings": True,
-            "batch_size": settings.EMBEDDING_BATCH_SIZE,
-        }
-    )
-
-    doc_vectors = embedding.embed_documents(keywords_texts)
+    doc_vectors = embedding_model.embed_documents(keywords_texts)
     for i, keyword_id in enumerate(keyword_dicts.keys()):
         keyword_dicts[keyword_id]["embedding"] = doc_vectors[i]
     
@@ -50,17 +42,11 @@ def article_title_content_to_text(article: Article):
         text = f"Title: {article.title}\nSnippet: {article.snippet}\n"
     return text
 
-def embedding_articles(article_dicts: dict[UUID, Article], to_embedding_articles: list[UUID]):
-    embedding = HuggingFaceEmbeddings(
-        model_name=settings.EMBEDDING_MODEL,
-        encode_kwargs={
-            "normalize_embeddings": True,
-            "batch_size": settings.EMBEDDING_BATCH_SIZE,
-        }
-    )
+def embedding_articles(article_dicts: dict[UUID, Article], to_embedding_articles: list[UUID], embedding_model: HuggingFaceEmbeddings):
+
 
     article_texts = [article_title_content_to_text(article_dicts[article_id]) for article_id in to_embedding_articles]
-    article_vectors = embedding.embed_documents(article_texts)
+    article_vectors = embedding_model.embed_documents(article_texts)
     
     for i, article_id in enumerate(to_embedding_articles):
         article_dicts[article_id].embedding = article_vectors[i]
@@ -68,17 +54,9 @@ def embedding_articles(article_dicts: dict[UUID, Article], to_embedding_articles
     
     return article_dicts
 
-def embedding_event(event: Event):
-    embedding = HuggingFaceEmbeddings(
-        model_name=settings.EMBEDDING_MODEL,
-        encode_kwargs={
-            "normalize_embeddings": True,
-            "batch_size": settings.EMBEDDING_BATCH_SIZE,
-        }
-    )
-
+def embedding_event(event: Event, embedding_model: HuggingFaceEmbeddings) -> Event:
     event_text = f"Title: {event.title}\nSummary: {event.summary}\n"
-    event_vector = embedding.embed_documents([event_text])[0]
+    event_vector =  embedding_model.embed_documents([event_text])[0]
     
     event.embedding = event_vector
     event.embedded = True  # Mark the event as embedded

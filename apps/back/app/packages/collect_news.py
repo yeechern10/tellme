@@ -1,4 +1,5 @@
 import cloudscraper
+from langchain_huggingface import HuggingFaceEmbeddings
 import requests
 from datetime import datetime, timezone, timedelta
 import trafilatura
@@ -227,6 +228,7 @@ def collect_article_pipeline(
     query_list,
     time_range: Literal["pd", "pw", "pm", "py"] = "pd",
     language='en',
+    embedding_model: HuggingFaceEmbeddings = None,
     logger: Optional[Logger]=None,
     search_limit=None):
     if logger is None:
@@ -302,7 +304,7 @@ def collect_article_pipeline(
                 to_embedding_articles.append(article.id)
         
         # embed the articles that need embedding
-        article_dicts = embedding_articles(article_dicts, to_embedding_articles)
+        article_dicts = embedding_articles(article_dicts, to_embedding_articles, embedding_model = embedding_model)
         
         # update the articles in the database with the new content and embedding status
         for article_id in to_embedding_articles:

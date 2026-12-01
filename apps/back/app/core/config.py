@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     
     # agent try times
     AGENT_MAX_RETRIES: int = 50
+    JUDGER_MAX_RETRIES: int = 20
     
     # agent prompt settings
     CHAT_AGENT_PROMPT_VERSION: str = "latest"
@@ -163,6 +164,22 @@ class Settings(BaseSettings):
     @property
     def event_keyword_matching_api_key(self) -> SecretStr:
         return self._fallback(self.EVENT_KEYWORD_MATCHING_MODEL_API_KEY)
+    
+    @property
+    def article_event_grouping_judger_api_key(self) -> SecretStr:
+        return self._fallback(self.ARTICLE_EVENT_GROUPING_JUDGER_API_KEY)
+    
+    @property
+    def event_resolution_judger_api_key(self) -> SecretStr:
+        return self._fallback(self.EVENT_RESOLUTION_JUDGER_API_KEY)
+    
+    @property
+    def event_summary_judger_api_key(self) -> SecretStr:
+        return self._fallback(self.EVENT_SUMMARY_JUDGER_API_KEY)
+    
+    @property
+    def event_keyword_matching_judger_api_key(self) -> SecretStr:
+        return self._fallback(self.EVENT_KEYWORD_MATCHING_JUDGER_API_KEY)
 
     def check_required_keys(self) -> bool:
         required_keys = [
@@ -171,6 +188,10 @@ class Settings(BaseSettings):
             self.event_resolution_api_key,
             self.event_summary_api_key,
             self.event_keyword_matching_api_key,
+            self.article_event_grouping_judger_api_key,
+            self.event_resolution_judger_api_key,
+            self.event_summary_judger_api_key,
+            self.event_keyword_matching_judger_api_key,
         ]
         return all(key is not None for key in required_keys)
     

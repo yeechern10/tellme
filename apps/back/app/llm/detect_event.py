@@ -1,5 +1,6 @@
 from datetime import datetime, date
 import json
+from langchain_huggingface import HuggingFaceEmbeddings
 import openai
 import sqlite3
 from langchain_ollama import ChatOllama
@@ -12,6 +13,7 @@ from transformers import AutoTokenizer
 from psycopg.rows import dict_row
 from langfuse import observe
 from fastapi import BackgroundTasks
+from typing import Optional
 
 from ..db.update_record import update_event_summary
 from ..db.connect_db import connect_to_postgres
@@ -20,7 +22,7 @@ from ..domain import Article, Event
 from ..packages import get_logger, raw_message_json
 from .prompts import get_prompt
 from .embedding import embedding_event
-from .outputs import EventGroupingAgentResult, EventResolutionAgentResult, EventSummaryAgentResult
+from .outputs import EventGroupingAgentResult, EventResolutionAgentResult, EventSummaryAgentResult, EventGroupingJudgerResult, EventResolutionJudgerResult, EventSummaryJudgerResult, SimpleJudgerResult
 from .invoke import invoke_with_retries
 from ..packages import get_langfuse_client, get_langfuse_callback_for_current_span
 from .evaluation.llm_judger import score_agent_output
@@ -36,16 +38,23 @@ def json_default(o):
 def group_articles_by_event(
     to_process_article_ids: set[UUID],
     articles_dict: dict,
-    model_name,
-    model_source,
-    api_key,
-    prompt_version: str = "latest",
-    max_retries: int = 5,
-    logger=None) -> tuple[dict, dict]:
+    agent_model_name: str,
+    agent_model_source: str,
+    agent_api_key: str,
+    agent_prompt_version: str = "latest",
+    agent_max_retries: int = 5,
+    background_tasks: Optional[BackgroundTasks] = None,
+    judger_model_name: str = None,
+    judger_model_source: str = None,
+    judger_api_key: str = None,
+    judger_prompt_version: str = "latest",
+    judger_max_retries: int = 5,
+    logger: Logger=None
+    ) -> tuple[dict, dict]:
     
     callback_handler = get_langfuse_callback_for_current_span()
     
-    system_prompt = get_prompt("article_event_grouping_agent", version=prompt_version)
+    system_prompt = get_prompt("article_event_grouping_agent", version=agent_prompt_version)
 
     article_list = []
     for id in to_process_article_ids:
@@ -63,19 +72,18 @@ def group_articles_by_event(
         })
         
     if logger:
-        logger.info(f"Grouping {len(article_list)} articles into events using model {model_name} from source {model_source}.")
+        logger.info(f"Grouping {len(article_list)} articles into events using model {agent_model_name} from source {agent_model_source}.")
     
-    if model_source == "ollama":
+    if agent_model_source == "ollama":
         # The model was stopping near 4096 tokens and returning truncated JSON.
         llm_client = ChatOllama(
-            model=model_name,
-            api_key=api_key,
+            model=agent_model_name,
             num_ctx=16384,
             num_predict=8192,
             reasoning=False
         )
     else:
-        logger.error(f"Unsupported model source: {model_source}")
+        logger.error(f"Unsupported model source: {agent_model_source}")
 
     llm_client = llm_client.with_structured_output(EventGroupingAgentResult, include_raw=True)
     messages=[
@@ -86,12 +94,28 @@ def group_articles_by_event(
     validated = invoke_with_retries(
         llm_client, messages,
         parse_fn=EventGroupingAgentResult.model_validate_json,
-        max_retries=max_retries,
+        max_retries=agent_max_retries,
         callback_handler=callback_handler,
         logger=logger,
     )
     
-    #
+    # evaluate the grouping result using a judger model at the background
+    if background_tasks and judger_model_name and judger_model_source:
+        background_tasks.add_task(
+            score_agent_output,
+            agent_input=json.dumps(article_list, default=json_default),
+            agent_output=validated.model_dump_json(),
+            trace_id=get_langfuse_client().get_current_trace_id(),
+            judger_name="article_event_grouping_judger",
+            # output_schema=EventGroupingJudgerResult,
+            output_schema=SimpleJudgerResult,
+            model_name=judger_model_name,
+            model_source=judger_model_source,
+            prompt_version=judger_prompt_version,
+            max_retries=judger_max_retries,
+            api_key=judger_api_key,
+            logger=logger
+        )
     
     return validated.model_dump()
 
@@ -102,16 +126,22 @@ def event_resolution(
     same_batch_event_ids: list[UUID],
     articles_dict: dict[UUID, Article],
     events_dict: dict[UUID, Event],
-    model_name: str,
-    model_source: str,
-    api_key: str,
-    prompt_version: str = "latest",
-    max_retries: int = 5,
+    agent_model_name: str,
+    agent_model_source: str,
+    agent_api_key: str,
+    agent_prompt_version: str = "latest",
+    agent_max_retries: int = 5,
+    background_tasks: Optional[BackgroundTasks] = None,
+    judger_model_name: str = None,
+    judger_model_source: str = None,
+    judger_api_key: str = None,
+    judger_prompt_version: str = "latest",
+    judger_max_retries: int = 5,
     logger: Logger = None) -> dict:
     
     callback_handler = get_langfuse_callback_for_current_span()
 
-    sys_prompt = get_prompt("event_resolution_agent", version=prompt_version)
+    sys_prompt = get_prompt("event_resolution_agent", version=agent_prompt_version)
     
     article_list = [{
         "article_ref": articles_dict[article_id].ref_id,
@@ -143,10 +173,10 @@ def event_resolution(
         'same_batch_events': same_batch_events
     }
     
-    if model_source == "ollama":
-        llm_client = ChatOllama(model=model_name, api_key=api_key, reasoning=False)
+    if agent_model_source == "ollama":
+        llm_client = ChatOllama(model=agent_model_name, reasoning=False)
     else:
-        logger.error(f"Unsupported model source: {model_source}")
+        logger.error(f"Unsupported model source: {agent_model_source}")
       
     llm_client = llm_client.with_structured_output(EventResolutionAgentResult, include_raw=True)
     messages=[
@@ -157,10 +187,29 @@ def event_resolution(
     validated = invoke_with_retries(
         llm_client, messages,
         parse_fn=EventResolutionAgentResult.model_validate_json,
-        max_retries=max_retries,
+        max_retries=agent_max_retries,
         callback_handler=callback_handler,
         logger=logger,
     )
+    
+    # evaluate the resolution result using a judger model at the background
+    if background_tasks and judger_model_name and judger_model_source:
+        background_tasks.add_task(
+            score_agent_output,
+            agent_input=json.dumps(content, default=json_default),
+            agent_output=validated.model_dump_json(),
+            trace_id=get_langfuse_client().get_current_trace_id(),
+            judger_name="event_resolution_judger",
+            # output_schema=EventResolutionJudgerResult,
+            output_schema=SimpleJudgerResult,
+            model_name=judger_model_name,
+            model_source=judger_model_source,
+            prompt_version=judger_prompt_version,
+            max_retries=judger_max_retries,
+            api_key=judger_api_key,
+            logger=logger
+        )
+    
     return validated.model_dump()
 
 
@@ -332,19 +381,26 @@ def event_summary(
     event_id: UUID|str,
     event_dict: dict[UUID|str, Event],
     articles_dict: dict[UUID, Article],
-    model_name: str,
-    model_source: str,
-    api_key: str,
-    prompt_version: str = "latest",
+    agent_model_name: str,
+    agent_model_source: str,
+    agent_api_key: str,
+    agent_prompt_version: str = "latest",
     max_output_tokens: int = 1000,
-    max_retries: int = 5,
+    agent_max_retries: int = 5,
+    background_tasks: Optional[BackgroundTasks] = None,
+    judger_model_name: str = None,
+    judger_model_source: str = None,
+    judger_api_key: str = None,
+    judger_prompt_version: str = "latest",
+    judger_max_retries: int = 5,
+    embedding_model: Optional[HuggingFaceEmbeddings] = None,
     logger: Logger = None
     ):
     
     callback_handler = get_langfuse_callback_for_current_span()
 
     
-    sys_prompt = get_prompt("event_summary_agent", version=prompt_version)
+    sys_prompt = get_prompt("event_summary_agent", version=agent_prompt_version)
     
     event = event_dict.get(event_id)
     
@@ -367,19 +423,19 @@ def event_summary(
     contents = get_contents(
         article_ids=new_article_ids,
         articles_dict=articles_dict,
-        model_name=model_name,
-        model_source=model_source,
+        model_name=agent_model_name,
+        model_source=agent_model_source,
         sys_prompt=sys_prompt,
         max_output_tokens=max_output_tokens,
         logger=logger
     )
     
-    if model_source == "ollama":
-        llm_client = ChatOllama(model=model_name, api_key=api_key, max_output_tokens=max_output_tokens, reasoning=False)
+    if agent_model_source == "ollama":
+        llm_client = ChatOllama(model=agent_model_name, max_output_tokens=max_output_tokens, reasoning=False)
     else:
         if logger:
-            logger.error(f"Unsupported model source: {model_source}")
-        raise ValueError(f"Unsupported model source: {model_source}")
+            logger.error(f"Unsupported model source: {agent_model_source}")
+        raise ValueError(f"Unsupported model source: {agent_model_source}")
     llm_client = llm_client.with_structured_output(EventSummaryAgentResult, include_raw=True)
     
     for content_batch in contents:
@@ -392,11 +448,28 @@ def event_summary(
         validated = invoke_with_retries(
             llm_client, messages,
             parse_fn=EventSummaryAgentResult.model_validate_json,
-            max_retries=max_retries,
+            max_retries=agent_max_retries,
             callback_handler=callback_handler,
             logger=logger,
         )
         
+        # evaluate the summary result using a judger model at the background
+        if background_tasks and judger_model_name and judger_model_source:
+            background_tasks.add_task(
+                score_agent_output,
+                agent_input="\n".join(content_batch),
+                agent_output=validated.model_dump_json(),
+                trace_id=get_langfuse_client().get_current_trace_id(),
+                judger_name="event_summary_judger",
+                # output_schema=EventSummaryJudgerResult,
+                output_schema=SimpleJudgerResult,
+                model_name=judger_model_name,
+                model_source=judger_model_source,
+                prompt_version=judger_prompt_version,
+                max_retries=judger_max_retries,
+                api_key=judger_api_key,
+                logger=logger
+            )
         
 
         # Update the event summary and scores
@@ -418,7 +491,7 @@ def event_summary(
         
     
     # Embedding event title and summary for future vector search
-    embedding_event(event)
+    embedding_event(event, embedding_model = embedding_model)
     
     with (connect_to_postgres() as conn, conn.transaction()):
         cursor = conn.cursor(row_factory=dict_row )
