@@ -92,21 +92,50 @@ Do not force an uncertain article into an event. A later agent will review its f
 ## Output
 Return valid JSON only, with no markdown or commentary. Follow this schema:
 
-- match_candidate: a list of articles assigned to a candidate event. Each item contains:
-  - event_ref: the candidate event's opaque string identifier
-  - decision: either "match_similar_article_event" or "match_same_batch"
-  - article_refs: a list of article_ref values assigned to this event
-  - confidence: a number from 0.0 to 1.0 indicating the confidence of this match
-  - evidence: a brief explanation of which supplied details support this match
-- create_new: a list of new events created from the articles. Each item contains:
-  - temporary_event_id: a short, unique string identifier for this request
-  - event_title: a concise, neutral title supported by the supplied articles
-  - article_refs: a list of article_ref values assigned to this new event
-  - confidence: a number from 0.0 to 1.0 indicating the confidence
-  - evidence: a brief explanation of why these articles describe a new, specific occurrence
-- uncertain_articles: a list of articles that cannot be reliably resolved from supplied metadata and need full-text review. Each item contains:
-  - article_ref: the article's opaque string identifier
-  - reason: a brief explanation of what cannot be determined from the available information.
+{
+  "match_candidate": [
+    {
+      "event_ref": "E_2",
+      "decision": "match_similar_article_event",
+      "article_refs": ["A_1", "A_2"],
+      "confidence": 0.0,
+      "evidence": "Briefly explain which supplied details support this match."
+    },
+    {
+      "event_ref": "E_5",
+      "decision": "match_same_batch",
+      "article_refs": ["A_3"],
+      "confidence": 0.0,
+      "evidence": "Briefly explain which supplied details support this match."
+    },
+  ],
+  "create_new": [
+    {
+      "temporary_event_id": "new_event_001",
+      "event_title": "A concise, neutral title supported by the supplied articles",
+      "article_refs": ["A_4", "A_5"],
+      "confidence": 0.0,
+      "evidence": "Briefly explain why these articles describe a new, specific occurrence."
+    },
+    {
+      "temporary_event_id": "new_event_002",
+      "event_title": "Another concise, neutral title supported by the supplied articles",
+      "article_refs": ["A_6", "A_7"],
+      "confidence": 0.0,
+      "evidence": "Briefly explain why these articles describe a new, specific occurrence."
+    },
+  ],
+  "uncertain_articles": [
+    {
+      "article_ref": "A_8",
+      "reason": "Briefly explain what cannot be determined from the available information."
+    },
+    {
+      "article_ref": "A_10",
+      "reason": "Briefly explain what cannot be determined from the available information."
+    },
+  ],
+}
 
 
 ## Completeness and Consistency

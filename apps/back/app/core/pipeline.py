@@ -8,7 +8,7 @@ from uuid import UUID
 from psycopg.rows import dict_row
 
 from ..domain import Article, Event, Keyword
-from ..llm.detect_event import group_articles_by_event, event_resolution, event_summary
+from ..llm.detect_event import TokenizerWrapper, group_articles_by_event, event_resolution, event_summary
 from ..db.retrieve import get_article_event, get_similar_articles
 from ..db.connect_db import connect_to_postgres
 from ..packages import collect_article_pipeline, get_logger
@@ -41,6 +41,7 @@ def article_event_pipeline(
     agent_max_retries: int = 5,
     log_level: int = INFO,
     background_tasks: Optional[BackgroundTasks] = None,
+    tokenizer: Optional[TokenizerWrapper] = None,
     article_event_grouping_judger_model: Optional[str] = None,
     article_event_grouping_judger_model_source: Optional[str] = None,
     article_event_grouping_judger_api_key: Optional[str] = None,
@@ -69,6 +70,8 @@ def article_event_pipeline(
     KEYWORDS_DICT : dict[UUID, Keyword] = {}
     print(f'pipeline started')
     
+    if not tokenizer:
+        tokenizer = TokenizerWrapper(event_summary_model, event_summary_model_source, logger)
     
     retrieved_article_dict = collect_article_pipeline(
         search_api=search_api,
@@ -283,6 +286,7 @@ def article_event_pipeline(
             max_output_tokens=event_summary_max_output_tokens,
             agent_max_retries=agent_max_retries,
             background_tasks=background_tasks,
+            tokenizer=tokenizer,
             judger_model_name=event_summary_judger_model,
             judger_model_source=event_summary_judger_model_source,
             judger_api_key=event_summary_judger_api_key,

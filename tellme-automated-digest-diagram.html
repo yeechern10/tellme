@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>tellme — Daily News Digest Architecture</title>
+<style>
+  :root { color-scheme: light; --paper:#f7fbff; --ink:#173269; --muted:#536f96; --blue:#3289f5; --blue-line:#77b2fa; --blue-fill:#edf6ff; --violet:#8059e8; --violet-line:#ad96f4; --violet-fill:#f5f1ff; --green:#179b68; --green-line:#63c899; --green-fill:#edfaf3; --orange:#c77b0a; --orange-line:#edbd63; --orange-fill:#fff8e9; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--paper); color:var(--ink); font-family:Inter,"Segoe UI",Arial,sans-serif }
+  main { max-width:1680px; margin:0 auto; padding:24px 32px 18px }
+  h1 { margin:0; text-align:center; font-size:29px; line-height:1.2; letter-spacing:-.35px }
+  .subtitle { margin:8px 0 14px; text-align:center; color:var(--muted); font-size:15px }
+  .canvas { width:100%; overflow-x:auto }
+  svg { display:block; width:100%; min-width:1600px; height:auto }
+  .note { display:flex; justify-content:space-between; gap:24px; margin:8px 8px 0; color:#61799b; font-size:12px }
+  @media print { body{background:#fff} main{padding:12px}.canvas{overflow:visible}svg{min-width:0} }
+</style>
+</head>
+<body>
+<main>
+  <h1>tellme — Automated News-to-Email Digest</h1>
+  <p class="subtitle">Daily orchestration → news discovery → event intelligence → evaluated digest → email delivery</p>
+  <div class="canvas">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 960" role="img" aria-labelledby="tellme-automated-digest-diagram-title tellme-automated-digest-diagram-desc">
+    <title id="tellme-automated-digest-diagram-title">tellme daily news digest architecture</title>
+    <desc id="tellme-automated-digest-diagram-desc">The implemented news pipeline searches, enriches, groups, resolves, summarizes, and stores events, while proposed Airflow scheduling sends a daily email digest and existing background judgers record evaluation scores in Langfuse.</desc>
+    <defs>
+      <marker id="arrow-blue" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9Z" fill="#4385e8"/></marker>
+      <marker id="arrow-orange" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9Z" fill="#cc861c"/></marker>
+      <marker id="arrow-green" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9Z" fill="#27a871"/></marker>
+      <style>
+        .zone{fill:#f4f9ff;stroke:#9fc8f5;stroke-width:1.5}.zone-new{fill:#fffaf0;stroke:#edc16e;stroke-width:1.5;stroke-dasharray:7 5}
+        .zone-title{font-size:15px;font-weight:750;fill:#25467c;letter-spacing:.35px}.zone-tag{font-size:10px;font-weight:750;letter-spacing:1px;fill:#7185a3}
+        .node{fill:#fff;stroke-width:1.6}.node-blue{stroke:#78aef0}.node-purple{stroke:#ad96f4}.node-green{stroke:#63c899}.node-orange{fill:#fffdf8;stroke:#dfaa48;stroke-dasharray:6 4}
+        .node-head{font-size:15px;font-weight:700;fill:#173269}.node-copy{font-size:12px;fill:#587197}.node-small{font-size:11px;fill:#607a9c}.badge-blue{fill:#3289f5}.badge-purple{fill:#8059e8}.badge-green{fill:#179b68}.badge-orange{fill:#d28b20}.badge-text{font-size:10px;font-weight:800;fill:#fff;letter-spacing:.6px}
+        .path{fill:none;stroke:#4385e8;stroke-width:2.2;marker-end:url(#arrow-blue)}.path-soft{fill:none;stroke:#638ab7;stroke-width:1.8;marker-end:url(#arrow-blue)}.path-new{fill:none;stroke:#cc861c;stroke-width:2;stroke-dasharray:6 5;marker-end:url(#arrow-orange)}.path-eval{fill:none;stroke:#27a871;stroke-width:2;stroke-dasharray:5 5;marker-end:url(#arrow-green)}
+        .edge-label{font-size:10px;font-weight:700;letter-spacing:.7px;fill:#607a9c}.legend{font-size:11px;fill:#526e94}
+      </style>
+    </defs>
+    <rect width="1600" height="920" fill="#f7fbff"/>
+
+    <!-- Existing implementation boundary -->
+    <rect class="zone" x="36" y="258" width="1528" height="320" rx="16"/>
+    <text class="zone-title" x="60" y="286">IMPLEMENTED · NEWS-TO-EVENT PIPELINE</text>
+    <text class="zone-tag" x="1538" y="286" text-anchor="end">SEARCH · STRUCTURE · EVALUATE</text>
+    <!-- Proposed additions boundary -->
+    <rect class="zone-new" x="36" y="612" width="1528" height="242" rx="16"/>
+    <text class="zone-title" x="60" y="640">PROPOSED EXTENSION · DAILY DELIVERY</text>
+    <text class="zone-tag" x="1538" y="640" text-anchor="end">AIRFLOW SCHEDULE · EMAIL DIGEST</text>
+
+    <!-- connectors first -->
+    <path class="path-new" d="M650 200V230H165V306"/>
+    <path class="path-new" d="M1000 163H1560V696H1504"/>
+    <path class="path" d="M280 376H333"/>
+    <path class="path" d="M603 376H663"/>
+    <path class="path" d="M903 376H963"/>
+    <path class="path" d="M1203 376H1263"/>
+    <path class="path-soft" d="M470 438V546H718V662"/>
+    <path class="path-soft" d="M1380 438V558H880V662"/>
+    <path class="path-soft" d="M810 662V535H1080V438"/>
+    <path class="path-eval" d="M1335 438V530H1145V662"/>
+    <path class="path" d="M992 728H1252"/>
+
+    <!-- #1 Airflow: planned orchestration -->
+    <rect class="node node-orange" x="600" y="104" width="400" height="96" rx="12"/>
+    <circle class="badge-orange" cx="630" cy="134" r="14"/><text class="badge-text" x="630" y="138" text-anchor="middle">NEW</text>
+    <text class="node-head" x="656" y="139">Apache Airflow · Daily DAG</text>
+    <text class="node-copy" x="624" y="166">Schedule per day · task dependencies · retries &amp; alerts</text>
+    <text class="node-small" x="624" y="185">Trigger the existing pipeline and the daily digest job</text>
+
+    <!-- #2 Search -->
+    <rect class="node node-blue" x="60" y="306" width="220" height="132" rx="12"/>
+    <circle class="badge-blue" cx="85" cy="333" r="14"/><text class="badge-text" x="85" y="337" text-anchor="middle">01</text>
+    <text class="node-head" x="108" y="338">News search</text>
+    <text class="node-copy" x="80" y="370">Brave Search API</text>
+    <text class="node-small" x="80" y="394">Queries · time range · language</text>
+    <text class="node-small" x="80" y="416">Article metadata and source URLs</text>
+
+    <!-- #3 Article enrichment -->
+    <rect class="node node-blue" x="340" y="306" width="263" height="132" rx="12"/>
+    <circle class="badge-blue" cx="365" cy="333" r="14"/><text class="badge-text" x="365" y="337" text-anchor="middle">02</text>
+    <text class="node-head" x="388" y="338">Article enrichment</text>
+    <text class="node-copy" x="360" y="370">Deduplicate · fetch full content</text>
+    <text class="node-small" x="360" y="394">Generate article embeddings</text>
+    <text class="node-small" x="360" y="416">Save article records and vectors</text>
+
+    <!-- #4 Grouping -->
+    <rect class="node node-purple" x="670" y="306" width="233" height="132" rx="12"/>
+    <circle class="badge-purple" cx="695" cy="333" r="14"/><text class="badge-text" x="695" y="337" text-anchor="middle">03</text>
+    <text class="node-head" x="718" y="338">Event grouping agent</text>
+    <text class="node-copy" x="690" y="370">Group related articles</text>
+    <text class="node-small" x="690" y="394">Flag non-events and uncertainty</text>
+    <text class="node-small" x="690" y="416">Schema validated · retry handling</text>
+
+    <!-- #5 Resolution -->
+    <rect class="node node-purple" x="970" y="306" width="233" height="132" rx="12"/>
+    <circle class="badge-purple" cx="995" cy="333" r="14"/><text class="badge-text" x="995" y="337" text-anchor="middle">04</text>
+    <text class="node-head" x="1018" y="338">Event resolution agent</text>
+    <text class="node-copy" x="990" y="370">Match existing or create new</text>
+    <text class="node-small" x="990" y="394">Uses similar article/event context</text>
+    <text class="node-small" x="990" y="416">Structured decisions · retries</text>
+
+    <!-- #6 Summary / taxonomy -->
+    <rect class="node node-purple" x="1270" y="306" width="260" height="132" rx="12"/>
+    <circle class="badge-purple" cx="1295" cy="333" r="14"/><text class="badge-text" x="1295" y="337" text-anchor="middle">05</text>
+    <text class="node-head" x="1318" y="338">Event enrichment agents</text>
+    <text class="node-copy" x="1290" y="370">Summarize · score importance</text>
+    <text class="node-small" x="1290" y="394">Add date range and confidence</text>
+    <text class="node-small" x="1290" y="416">Match taxonomy keywords</text>
+
+    <!-- #7 PostgreSQL -->
+    <rect class="node node-blue" x="630" y="662" width="362" height="132" rx="12"/>
+    <circle class="badge-blue" cx="657" cy="690" r="14"/><text class="badge-text" x="657" y="694" text-anchor="middle">DB</text>
+    <text class="node-head" x="682" y="695">PostgreSQL · durable event store</text>
+    <text class="node-copy" x="654" y="728">Articles · embeddings · events · relationships</text>
+    <text class="node-small" x="654" y="752">Provides similar-article and existing-event context</text>
+    <text class="node-small" x="654" y="775">Persists new and updated event summaries</text>
+
+    <!-- #8 Evaluation -->
+    <rect class="node node-green" x="1030" y="662" width="232" height="132" rx="12"/>
+    <circle class="badge-green" cx="1057" cy="690" r="14"/><text class="badge-text" x="1057" y="694" text-anchor="middle">EVAL</text>
+    <text class="node-head" x="1082" y="695">Background judgers</text>
+    <text class="node-copy" x="1052" y="728">Score agent input / output</text>
+    <text class="node-small" x="1052" y="752">Capture scores and attempt counts</text>
+    <text class="node-small" x="1052" y="775">Langfuse traces · off main path</text>
+
+    <!-- #9 Daily email digest -->
+    <rect class="node node-orange" x="1280" y="662" width="250" height="132" rx="12"/>
+    <circle class="badge-orange" cx="1307" cy="690" r="14"/><text class="badge-text" x="1307" y="694" text-anchor="middle">NEW</text>
+    <text class="node-head" x="1332" y="695">Daily email digest</text>
+    <text class="node-copy" x="1302" y="728">Format selected event summaries</text>
+    <text class="node-small" x="1302" y="752">Send to configured recipients</text>
+    <text class="node-small" x="1302" y="775">Track delivery · dedupe · unsubscribe</text>
+
+    <!-- arrow labels -->
+    <rect x="295" y="350" width="38" height="14" rx="3" fill="#f4f9ff"/><text class="edge-label" x="314" y="361" text-anchor="middle">RESULTS</text>
+    <rect x="606" y="350" width="53" height="14" rx="3" fill="#f4f9ff"/><text class="edge-label" x="632" y="361" text-anchor="middle">ARTICLES</text>
+    <rect x="908" y="350" width="50" height="14" rx="3" fill="#f4f9ff"/><text class="edge-label" x="933" y="361" text-anchor="middle">GROUPS</text>
+    <rect x="1207" y="350" width="52" height="14" rx="3" fill="#f4f9ff"/><text class="edge-label" x="1233" y="361" text-anchor="middle">EVENTS</text>
+    <text class="edge-label" x="1328" y="552">EVALUATE</text>
+    <text class="edge-label" x="1119" y="715">EVENT DATA</text>
+
+    <!-- Footer legend -->
+    <line x1="48" y1="882" x2="1552" y2="882" stroke="#c7d8eb" stroke-width="1"/>
+    <circle cx="70" cy="900" r="6" fill="#3289f5"/><text class="legend" x="84" y="904">Implemented core</text>
+    <circle cx="230" cy="900" r="6" fill="#d28b20"/><text class="legend" x="244" y="904">Proposed automation / delivery</text>
+    <line x1="470" y1="900" x2="510" y2="900" stroke="#27a871" stroke-width="2" stroke-dasharray="5 5"/><text class="legend" x="520" y="904">Asynchronous evaluation</text>
+    <text class="legend" x="1550" y="904" text-anchor="end">Airflow and email delivery are proposed extensions, not current features.</text>
+  </svg>
+  </div>
+  <div class="note"><span>Current implementation: Brave Search · article enrichment · event agents · PostgreSQL · background evaluation</span><span>Planned: daily DAG orchestration and scheduled email delivery</span></div>
+</main>
+</body>
+</html>

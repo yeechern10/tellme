@@ -7,6 +7,7 @@ from .core.config import settings
 from .packages import get_logger
 from .api.v1 import api_router
 from .packages.observability import get_langfuse_client
+from .llm.detect_event import TokenizerWrapper
 
 logger = get_logger(__name__)
 
@@ -34,8 +35,14 @@ async def lifespan(app: FastAPI):
         }
     )
     
-    logger.info("HuggingFace embedding model loaded successfully. Starting the FastAPI application...")
+    logger.info("HuggingFace embedding model loaded successfully. Loading tokenizer ...")
     
+    app.state.tokenizer = TokenizerWrapper(
+        model_name=settings.EVENT_SUMMARY_AGENT_MODEL,
+        model_source=settings.EVENT_SUMMARY_AGENT_SOURCE,
+        logger=logger
+    )
+
     yield
 
     logger.info("Shutting down...")

@@ -6,7 +6,7 @@ from app.core.config import Settings
 
 def get_langfuse_client(
     settings: Settings = Settings()
-    ):
+    ) -> Langfuse:
     if not settings.LANGFUSE_SECRET_KEY or not settings.LANGFUSE_PUBLIC_KEY:
         raise ValueError("Langfuse secret key and public key must be set in the environment variables.")
     return  Langfuse(

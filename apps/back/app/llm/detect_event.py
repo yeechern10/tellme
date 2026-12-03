@@ -3,7 +3,6 @@ import json
 from langchain_huggingface import HuggingFaceEmbeddings
 import openai
 import sqlite3
-from langchain_ollama import ChatOllama
 from langchain_core.messages import SystemMessage, HumanMessage
 import os
 from logging import Logger
@@ -14,6 +13,8 @@ from psycopg.rows import dict_row
 from langfuse import observe
 from fastapi import BackgroundTasks
 from typing import Optional
+import tiktoken
+from langfuse import get_client
 
 from ..db.update_record import update_event_summary
 from ..db.connect_db import connect_to_postgres
@@ -24,7 +25,7 @@ from .prompts import get_prompt
 from .embedding import embedding_event
 from .outputs import EventGroupingAgentResult, EventResolutionAgentResult, EventSummaryAgentResult, EventGroupingJudgerResult, EventResolutionJudgerResult, EventSummaryJudgerResult, SimpleJudgerResult
 from .invoke import invoke_with_retries
-from ..packages import get_langfuse_client, get_langfuse_callback_for_current_span
+from ..packages import get_langfuse_client, get_langfuse_callback_for_current_span, get_llm_client, get_structured_output_client
 from .evaluation.llm_judger import score_agent_output
 
 
@@ -74,29 +75,45 @@ def group_articles_by_event(
     if logger:
         logger.info(f"Grouping {len(article_list)} articles into events using model {agent_model_name} from source {agent_model_source}.")
     
-    if agent_model_source == "ollama":
-        # The model was stopping near 4096 tokens and returning truncated JSON.
-        llm_client = ChatOllama(
-            model=agent_model_name,
-            num_ctx=16384,
-            num_predict=8192,
-            reasoning=False
-        )
-    else:
-        logger.error(f"Unsupported model source: {agent_model_source}")
 
-    llm_client = llm_client.with_structured_output(EventGroupingAgentResult, include_raw=True)
+    llm_client = get_llm_client(
+        agent_model_source=agent_model_source,
+        agent_model_name=agent_model_name,
+        agent_api_key=agent_api_key,
+        reasoning=False,
+        logger=logger
+    )
+    
+    llm_client = get_structured_output_client(llm_client, agent_model_source, EventGroupingAgentResult)
     messages=[
         SystemMessage(content=system_prompt),
         HumanMessage(content=json.dumps(article_list, default=json_default))
     ]
+    
+    get_client().update_current_span(
+        metadata={
+            "model_name": agent_model_name,
+            "model_source": agent_model_source,
+            "agent_prompt_version": agent_prompt_version
+        }
+    )
 
-    validated = invoke_with_retries(
+    validated, complete_attempts = invoke_with_retries(
         llm_client, messages,
         parse_fn=EventGroupingAgentResult.model_validate_json,
         max_retries=agent_max_retries,
         callback_handler=callback_handler,
         logger=logger,
+    )
+    
+    get_client().create_score(
+        trace_id=get_client().get_current_trace_id(),
+        observation_id=get_client().get_current_observation_id(),
+        name="event_grouping_attempts",
+        value=complete_attempts,
+        data_type="NUMERIC",
+        score_id=f"{get_client().get_current_trace_id()}-event_grouping_attempts",
+        metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "agent_prompt_version": agent_prompt_version}
     )
     
     # evaluate the grouping result using a judger model at the background
@@ -105,6 +122,9 @@ def group_articles_by_event(
             score_agent_output,
             agent_input=json.dumps(article_list, default=json_default),
             agent_output=validated.model_dump_json(),
+            agent_model_name=agent_model_name,
+            agent_model_source=agent_model_source,
+            agent_prompt_version=agent_prompt_version,
             trace_id=get_langfuse_client().get_current_trace_id(),
             observation_id=get_langfuse_client().get_current_observation_id(),
             judger_name="article_event_grouping_judger",
@@ -112,7 +132,7 @@ def group_articles_by_event(
             output_schema=SimpleJudgerResult,
             model_name=judger_model_name,
             model_source=judger_model_source,
-            prompt_version=judger_prompt_version,
+            judger_prompt_version=judger_prompt_version,
             max_retries=judger_max_retries,
             api_key=judger_api_key,
             logger=logger
@@ -174,23 +194,42 @@ def event_resolution(
         'same_batch_events': same_batch_events
     }
     
-    if agent_model_source == "ollama":
-        llm_client = ChatOllama(model=agent_model_name, reasoning=False)
-    else:
-        logger.error(f"Unsupported model source: {agent_model_source}")
+    llm_client = get_llm_client(
+        agent_model_source=agent_model_source,
+        agent_model_name=agent_model_name,
+        agent_api_key=agent_api_key
+    )
       
-    llm_client = llm_client.with_structured_output(EventResolutionAgentResult, include_raw=True)
+    llm_client = get_structured_output_client(llm_client, agent_model_source, EventResolutionAgentResult)
     messages=[
         SystemMessage(content=sys_prompt),
         HumanMessage(content=json.dumps(content, default=json_default))
     ]
     
-    validated = invoke_with_retries(
+    get_client().update_current_span(
+        metadata={
+            "model_name": agent_model_name,
+            "model_source": agent_model_source,
+            "agent_prompt_version": agent_prompt_version
+        }
+    )
+    
+    validated, complete_attempts = invoke_with_retries(
         llm_client, messages,
         parse_fn=EventResolutionAgentResult.model_validate_json,
         max_retries=agent_max_retries,
         callback_handler=callback_handler,
         logger=logger,
+    )
+    
+    get_client().create_score(
+        trace_id=get_client().get_current_trace_id(),
+        observation_id=get_client().get_current_observation_id(),
+        name="event_resolution_attempts",
+        value=complete_attempts,
+        data_type="NUMERIC",
+        score_id=f"{get_client().get_current_trace_id()}-event_resolution_attempts",
+        metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "agent_prompt_version": agent_prompt_version}
     )
     
     # evaluate the resolution result using a judger model at the background
@@ -202,11 +241,14 @@ def event_resolution(
             trace_id=get_langfuse_client().get_current_trace_id(),
             observation_id=get_langfuse_client().get_current_observation_id(),
             judger_name="event_resolution_judger",
+            agent_model_name=agent_model_name,
+            agent_model_source=agent_model_source,
+            agent_prompt_version=agent_prompt_version,
             # output_schema=EventResolutionJudgerResult,
             output_schema=SimpleJudgerResult,
             model_name=judger_model_name,
             model_source=judger_model_source,
-            prompt_version=judger_prompt_version,
+            judger_prompt_version=judger_prompt_version,
             max_retries=judger_max_retries,
             api_key=judger_api_key,
             logger=logger
@@ -225,6 +267,12 @@ def get_model_context_window_size(model_name: str, model_source: str, logger: Lo
             "gemma3:4b": 128*1000,
         }
         context_size = ollama_context_sizes.get(model_name)
+    if model_source == "deepseek":
+        # Define context window sizes for known DeepSeek models
+        deepseek_context_sizes = {
+            "deepseek-flash": 1000*1000,
+        }
+        context_size = deepseek_context_sizes.get(model_name)
         
     if context_size is None:
         if logger:
@@ -238,7 +286,8 @@ def model_to_hfmodel(model_name: str, logger: Logger = None) -> str:
     model_mapping = {
         "gemma4:e4b": "google/gemma-4-E4B-it",
         "gemma3:4b": "google/gemma-3-4b-it",
-        "maternion/minicpm5:2b": "maternion/minicpm5:2b"
+        "maternion/minicpm5:2b": "maternion/minicpm5:2b",
+        "deepseek-flash": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
     }
     hf_model = model_mapping.get(model_name)
     if hf_model is None:
@@ -248,6 +297,33 @@ def model_to_hfmodel(model_name: str, logger: Logger = None) -> str:
     
     return hf_model
 
+class TokenizerWrapper:
+    def __init__(self, model_name: str, model_source: str, logger: Logger = None):
+        self.model_name = model_name
+        self.model_source = model_source
+        self.logger = logger
+        self.tokenizer = self._initialize_tokenizer()
+
+    def _initialize_tokenizer(self) -> AutoTokenizer | tiktoken.Encoding | None:
+        if self.model_source == "ollama" or self.model_source == "deepseek":
+            return AutoTokenizer.from_pretrained(model_to_hfmodel(self.model_name, self.logger))
+        elif self.model_source == "openai":
+            return tiktoken.encoding_for_model(self.model_name)
+        else:
+            if self.logger:
+                self.logger.error(f"Unsupported model source: {self.model_source}")
+            return None
+
+    def encode(self, text: str, add_special_tokens: bool = True) -> list[int]:
+        if not self.tokenizer:
+            raise ValueError("Tokenizer is not initialized.")
+        
+        if self.model_source in ["ollama", "deepseek"]:
+            return self.tokenizer.encode(text, add_special_tokens=add_special_tokens)
+        elif self.model_source == "openai":
+            return list(self.tokenizer.encode(text, disallowed_special=()))
+
+    
 
 def get_article(article_ids:set[UUID], articles_dict: dict[UUID, Article], logger=None) :
     for article_id in article_ids:
@@ -271,20 +347,20 @@ def get_contents(
     model_source: str,
     sys_prompt: str,
     max_output_tokens: int,
+    tokenizer: TokenizerWrapper = None,
     logger=None
     ) -> list[list[str]]:
     CONTEXT_WINDOW_SIZE = get_model_context_window_size(model_name, model_source, logger)
     MAX_INPUT_TOKENS = CONTEXT_WINDOW_SIZE - max_output_tokens - 1000  # Reserve some buffer for system and human messages
     
-    if model_source == "ollama":
-        TOKENIZER = AutoTokenizer.from_pretrained(model_to_hfmodel(model_name, logger))
-    else:
-        if logger:
-            logger.error(f"Unsupported model source: {model_source}")
-        return None
-    
+
     contents = []
     
+    if not tokenizer:
+        TOKENIZER = TokenizerWrapper(model_name, model_source, logger)
+    else:
+        TOKENIZER = tokenizer
+
     sys_prompt_token_length = len(TOKENIZER.encode(sys_prompt, add_special_tokens=True))
     
     token_length = sys_prompt_token_length
@@ -390,6 +466,7 @@ def event_summary(
     max_output_tokens: int = 1000,
     agent_max_retries: int = 5,
     background_tasks: Optional[BackgroundTasks] = None,
+    tokenizer: TokenizerWrapper = None,
     judger_model_name: str = None,
     judger_model_source: str = None,
     judger_api_key: str = None,
@@ -429,16 +506,28 @@ def event_summary(
         model_source=agent_model_source,
         sys_prompt=sys_prompt,
         max_output_tokens=max_output_tokens,
+        tokenizer=tokenizer,
         logger=logger
     )
     
-    if agent_model_source == "ollama":
-        llm_client = ChatOllama(model=agent_model_name, max_output_tokens=max_output_tokens, reasoning=False)
-    else:
-        if logger:
-            logger.error(f"Unsupported model source: {agent_model_source}")
-        raise ValueError(f"Unsupported model source: {agent_model_source}")
-    llm_client = llm_client.with_structured_output(EventSummaryAgentResult, include_raw=True)
+    llm_client = get_llm_client(
+        agent_model_source=agent_model_source,
+        agent_model_name=agent_model_name,
+        agent_api_key=agent_api_key,
+        max_output_tokens=max_output_tokens,
+        reasoning=False,
+        logger=logger
+    )
+    
+    llm_client = get_structured_output_client(llm_client, agent_model_source, EventSummaryAgentResult)
+    
+    get_client().update_current_span(
+        metadata={
+            "model_name": agent_model_name,
+            "model_source": agent_model_source,
+            "agent_prompt_version": agent_prompt_version
+        }
+    )
     
     for content_batch in contents:
         messages=[
@@ -447,7 +536,7 @@ def event_summary(
         ]
         
         
-        validated = invoke_with_retries(
+        validated, complete_attempts = invoke_with_retries(
             llm_client, messages,
             parse_fn=EventSummaryAgentResult.model_validate_json,
             max_retries=agent_max_retries,
@@ -455,12 +544,25 @@ def event_summary(
             logger=logger,
         )
         
+        get_client().create_score(
+            trace_id=get_client().get_current_trace_id(),
+            observation_id=get_client().get_current_observation_id(),
+            name="event_summary_attempts",
+            value=complete_attempts,
+            data_type="NUMERIC",
+            score_id=f"{get_client().get_current_trace_id()}-event_summary_attempts",
+            metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "agent_prompt_version": agent_prompt_version}
+        )
+
         # evaluate the summary result using a judger model at the background
         if background_tasks and judger_model_name and judger_model_source:
             background_tasks.add_task(
                 score_agent_output,
                 agent_input="\n".join(content_batch),
                 agent_output=validated.model_dump_json(),
+                agent_model_name=agent_model_name,
+                agent_model_source=agent_model_source,
+                agent_prompt_version=agent_prompt_version,
                 trace_id=get_langfuse_client().get_current_trace_id(),
                 observation_id=get_langfuse_client().get_current_observation_id(),
                 judger_name="event_summary_judger",
@@ -468,7 +570,7 @@ def event_summary(
                 output_schema=SimpleJudgerResult,
                 model_name=judger_model_name,
                 model_source=judger_model_source,
-                prompt_version=judger_prompt_version,
+                judger_prompt_version=judger_prompt_version,
                 max_retries=judger_max_retries,
                 api_key=judger_api_key,
                 logger=logger

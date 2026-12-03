@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     LOG_LEVEL: int = logging.INFO 
     
     # agent try times
-    AGENT_MAX_RETRIES: int = 50
+    AGENT_MAX_RETRIES: int = 10
     JUDGER_MAX_RETRIES: int = 20
     
     # agent prompt settings
@@ -78,43 +78,37 @@ class Settings(BaseSettings):
     SERPER_API_KEY: SecretStr | None = None
 
     # ---------- llm ----------
-    CHAT_AGENT_BASE_URL: str = "http://localhost:11434/v1/"
+    CHAT_AGENT_SOURCE: str = "ollama"
     CHAT_AGENT_MODEL: str = "maternion/minicpm5:2b"
-    CHAT_AGENT_API_KEY: SecretStr = SecretStr("null")
 
     ARTICLE_EVENT_GROUPING_AGENT_SOURCE: str = "ollama"
     ARTICLE_EVENT_GROUPING_AGENT_MODEL: str = "gemma4:e4b"
-    ARTICLE_EVENT_GROUPING_AGENT_API_KEY: SecretStr | None = None
 
     EVENT_RESOLUTION_AGENT_SOURCE: str = "ollama"
     EVENT_RESOLUTION_AGENT_MODEL: str = "gemma4:e4b"
-    EVENT_RESOLUTION_AGENT_API_KEY: SecretStr | None = None
 
     EVENT_SUMMARY_AGENT_SOURCE: str = "ollama"
     EVENT_SUMMARY_AGENT_MODEL: str = "gemma4:e4b"
     EVENT_SUMMARY_AGENT_API_KEY: SecretStr | None = None
-    EVENT_SUMMARY_AGENT_MAX_OUTPUT_TOKENS: int = 1000
 
-    EVENT_KEYWORD_MATCHING_MODEL_SOURCE: str = "ollama"
-    EVENT_KEYWORD_MATCHING_MODEL: str = "gemma4:e4b"
-    EVENT_KEYWORD_MATCHING_MODEL_API_KEY: SecretStr | None = None
+    EVENT_KEYWORD_MATCHING_AGENT_SOURCE: str = "ollama"
+    EVENT_KEYWORD_MATCHING_AGENT_MODEL: str = "gemma4:e4b"
     
     ARTICLE_EVENT_GROUPING_JUDGER_SOURCE: str = "ollama"
     ARTICLE_EVENT_GROUPING_JUDGER_MODEL: str = "gemma4:e4b"
-    ARTICLE_EVENT_GROUPING_JUDGER_API_KEY: SecretStr | None = None
     
     EVENT_RESOLUTION_JUDGER_SOURCE: str = "ollama"
     EVENT_RESOLUTION_JUDGER_MODEL: str = "gemma4:e4b"
-    EVENT_RESOLUTION_JUDGER_API_KEY: SecretStr | None = None
     
     EVENT_SUMMARY_JUDGER_SOURCE: str = "ollama"
     EVENT_SUMMARY_JUDGER_MODEL: str = "gemma4:e4b"
-    EVENT_SUMMARY_JUDGER_API_KEY: SecretStr | None = None
     
     EVENT_KEYWORD_MATCHING_JUDGER_SOURCE: str = "ollama"
     EVENT_KEYWORD_MATCHING_JUDGER_MODEL: str = "gemma4:e4b"
-    EVENT_KEYWORD_MATCHING_JUDGER_API_KEY: SecretStr | None = None
     
+    # ---------- api keys ----------
+    OPENAI_API_KEY: SecretStr | None = None
+    DEEPSEEK_API_KEY: SecretStr | None = None
     
     # ---------- misc ----------
     HF_TOKEN: SecretStr | None = None
@@ -142,44 +136,51 @@ class Settings(BaseSettings):
             "serper": self.SERPER_API_KEY,
         }.get(self.SEARCH_API)
 
-    def _fallback(self, specific: SecretStr | None) -> SecretStr:
-        return specific or self.CHAT_AGENT_API_KEY
+    def _get_api_key(self, source: str) -> SecretStr:
+        if source == "ollama":
+            return SecretStr(os.environ.get("OLLAMA_API_KEY", ""))
+        elif source == "openai":
+            return self.OPENAI_API_KEY
+        elif source == "deepseek":
+            return self.DEEPSEEK_API_KEY
+        else:
+            raise ValueError(f"Unsupported agent source: {source}")
     
     @property
     def chat_agent_api_key(self) -> SecretStr:
-        return self.CHAT_AGENT_API_KEY
+        return self._get_api_key(self.CHAT_AGENT_SOURCE)
 
     @property
     def article_event_grouping_api_key(self) -> SecretStr:
-        return self._fallback(self.ARTICLE_EVENT_GROUPING_AGENT_API_KEY)
+        return self._get_api_key(self.ARTICLE_EVENT_GROUPING_AGENT_SOURCE)
 
     @property
     def event_resolution_api_key(self) -> SecretStr:
-        return self._fallback(self.EVENT_RESOLUTION_AGENT_API_KEY)
+        return self._get_api_key(self.EVENT_RESOLUTION_AGENT_SOURCE)
 
     @property
     def event_summary_api_key(self) -> SecretStr:
-        return self._fallback(self.EVENT_SUMMARY_AGENT_API_KEY)
+        return self._get_api_key(self.EVENT_SUMMARY_AGENT_SOURCE)
 
     @property
     def event_keyword_matching_api_key(self) -> SecretStr:
-        return self._fallback(self.EVENT_KEYWORD_MATCHING_MODEL_API_KEY)
+        return self._get_api_key(self.EVENT_KEYWORD_MATCHING_AGENT_SOURCE)
     
     @property
     def article_event_grouping_judger_api_key(self) -> SecretStr:
-        return self._fallback(self.ARTICLE_EVENT_GROUPING_JUDGER_API_KEY)
+        return self._get_api_key(self.ARTICLE_EVENT_GROUPING_JUDGER_SOURCE)
     
     @property
     def event_resolution_judger_api_key(self) -> SecretStr:
-        return self._fallback(self.EVENT_RESOLUTION_JUDGER_API_KEY)
+        return self._get_api_key(self.EVENT_RESOLUTION_JUDGER_SOURCE)
     
     @property
     def event_summary_judger_api_key(self) -> SecretStr:
-        return self._fallback(self.EVENT_SUMMARY_JUDGER_API_KEY)
+        return self._get_api_key(self.EVENT_SUMMARY_JUDGER_SOURCE)
     
     @property
     def event_keyword_matching_judger_api_key(self) -> SecretStr:
-        return self._fallback(self.EVENT_KEYWORD_MATCHING_JUDGER_API_KEY)
+        return self._get_api_key(self.EVENT_KEYWORD_MATCHING_JUDGER_SOURCE)
 
     def check_required_keys(self) -> bool:
         required_keys = [

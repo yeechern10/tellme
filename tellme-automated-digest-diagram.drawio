@@ -1,0 +1,121 @@
+<mxfile host="app.diagrams.net" agent="Codex">
+  <diagram id="tellme-daily-digest" name="tellme daily digest">
+    <mxGraphModel dx="1607" dy="883" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="960" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="zone-core" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingTop=16;spacingLeft=22;fontSize=16;fontStyle=1;fillColor=#f4f9ff;strokeColor=#9fc8f5;strokeWidth=1.5;fontColor=#25467c;" value="" vertex="1">
+          <mxGeometry height="462" width="1484" x="36" y="258" as="geometry" />
+        </mxCell>
+        <mxCell id="zone-new" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingTop=16;spacingLeft=22;fontSize=16;fontStyle=1;fillColor=#fffaf0;strokeColor=#edc16e;dashed=1;dashPattern=7 5;fontColor=#25467c;" value="PROPOSED EXTENSION  ·  DAILY DELIVERY" vertex="1">
+          <mxGeometry height="152" width="1484" x="36" y="100" as="geometry" />
+        </mxCell>
+        <mxCell id="airflow" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=18;spacingRight=12;spacingTop=8;fontSize=15;fontColor=#173269;fillColor=#fffdf8;strokeColor=#dfaa48;strokeWidth=1.6;dashed=1;dashPattern=6 4;" value="&lt;b&gt;Apache Airflow · Daily DAG&lt;/b&gt;&lt;br&gt;Schedule per day · task dependencies · retries &amp;amp; alerts&lt;br&gt;&lt;font color=&quot;#607a9c&quot; style=&quot;font-size: 12px;&quot;&gt;Trigger the existing pipeline and the daily digest job&lt;/font&gt;" vertex="1">
+          <mxGeometry height="96" width="400" x="400" y="130" as="geometry" />
+        </mxCell>
+        <mxCell id="search" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=18;spacingRight=12;spacingTop=8;fontSize=15;fontColor=#173269;fillColor=#ffffff;strokeColor=#78aef0;strokeWidth=1.6;" value="&lt;b&gt;01  News search&lt;/b&gt;&lt;br&gt;&lt;ul style=&quot;padding-left: 20px;&quot;&gt;&lt;li&gt;Brave Search API&lt;/li&gt;&lt;li&gt;Queries, time range&lt;/li&gt;&lt;li&gt;Article metadata and source URLs&lt;/li&gt;&lt;/ul&gt;" vertex="1">
+          <mxGeometry height="164" width="210" x="60" y="306" as="geometry" />
+        </mxCell>
+        <mxCell id="ingest" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=18;spacingRight=12;spacingTop=8;fontSize=15;fontColor=#173269;fillColor=#ffffff;strokeColor=#78aef0;strokeWidth=1.6;" value="&lt;b&gt;02  Article enrichment&lt;/b&gt;&lt;br&gt;&lt;ul style=&quot;padding-left: 20px; padding-top: 0px;&quot;&gt;&lt;li&gt;&lt;span style=&quot;background-color: transparent; color: light-dark(rgb(23, 50, 105), rgb(174, 197, 244));&quot;&gt;Deduplicate&lt;/span&gt;&lt;/li&gt;&lt;li&gt;&lt;span style=&quot;background-color: transparent; color: light-dark(rgb(23, 50, 105), rgb(174, 197, 244));&quot;&gt;fetch full content&lt;/span&gt;&lt;/li&gt;&lt;li&gt;&lt;span style=&quot;background-color: transparent; color: light-dark(rgb(23, 50, 105), rgb(174, 197, 244));&quot;&gt;Generate article embeddings&lt;/span&gt;&lt;/li&gt;&lt;li&gt;&lt;span style=&quot;background-color: transparent; color: light-dark(rgb(23, 50, 105), rgb(174, 197, 244));&quot;&gt;Save article records and vectors&lt;/span&gt;&lt;/li&gt;&lt;/ul&gt;" vertex="1">
+          <mxGeometry height="164" width="250" x="330" y="306" as="geometry" />
+        </mxCell>
+        <mxCell id="grouping" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=18;spacingRight=12;spacingTop=8;fontSize=15;fontColor=#173269;fillColor=#ffffff;strokeColor=#ad96f4;strokeWidth=1.6;" value="&lt;b&gt;03  Event grouping agent&lt;/b&gt;&lt;br&gt;&lt;ul style=&quot;padding-left: 20px;&quot;&gt;&lt;li&gt;Group related articles&lt;/li&gt;&lt;li&gt;Flag non-events and uncertainty&lt;/li&gt;&lt;li&gt;Schema validated, retry handling&lt;/li&gt;&lt;/ul&gt;" vertex="1">
+          <mxGeometry height="164" width="233" x="653.5" y="306" as="geometry" />
+        </mxCell>
+        <mxCell id="resolution" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=18;spacingRight=12;spacingTop=8;fontSize=15;fontColor=#173269;fillColor=#ffffff;strokeColor=#ad96f4;strokeWidth=1.6;" value="&lt;b&gt;04  Event resolution agent&lt;/b&gt;&lt;br&gt;&lt;ul style=&quot;padding-left: 20px;&quot;&gt;&lt;li&gt;Match existing or create new&lt;/li&gt;&lt;li&gt;Uses similar article/event context&lt;/li&gt;&lt;li&gt;Structured decisions · retries&lt;/li&gt;&lt;/ul&gt;" vertex="1">
+          <mxGeometry height="164" width="220" x="950" y="306" as="geometry" />
+        </mxCell>
+        <mxCell id="enrichment" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=18;spacingRight=12;spacingTop=8;fontSize=15;fontColor=#173269;fillColor=#ffffff;strokeColor=#ad96f4;strokeWidth=1.6;" value="&lt;b&gt;05  Event enrichment agents&lt;/b&gt;&lt;br&gt;&lt;ul style=&quot;padding-left: 20px;&quot;&gt;&lt;li&gt;Summarize, score importance&lt;/li&gt;&lt;li&gt;Add date range and confidence&lt;/li&gt;&lt;li&gt;Match taxonomy keywords&lt;/li&gt;&lt;/ul&gt;" vertex="1">
+          <mxGeometry height="164" width="260" x="1230" y="306" as="geometry" />
+        </mxCell>
+        <mxCell id="postgres" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=18;spacingRight=12;spacingTop=8;fontSize=15;fontColor=#173269;fillColor=#ffffff;strokeColor=#78aef0;strokeWidth=1.6;" value="&lt;b&gt;DB  ·  PostgreSQL · durable event store&lt;/b&gt;&lt;br&gt;&lt;ul style=&quot;padding-left: 20px;&quot;&gt;&lt;li&gt;Articles, embeddings, events, relationships&lt;/li&gt;&lt;li&gt;Provides similar-article and existing-event context&lt;/li&gt;&lt;li&gt;Persists new and updated event summaries&lt;/li&gt;&lt;/ul&gt;" vertex="1">
+          <mxGeometry height="132" width="362" x="510" y="560" as="geometry" />
+        </mxCell>
+        <mxCell id="evaluation" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=18;spacingRight=12;spacingTop=8;fontSize=15;fontColor=#173269;fillColor=#ffffff;strokeColor=#63c899;strokeWidth=1.6;" value="&lt;b&gt;EVAL  ·  Background judgers&lt;/b&gt;&lt;br&gt;&lt;br&gt;Score agent input / output&lt;br&gt;Capture scores and attempt counts" vertex="1">
+          <mxGeometry height="132" width="280" x="920" y="560" as="geometry" />
+        </mxCell>
+        <mxCell id="email" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=18;spacingRight=12;spacingTop=8;fontSize=15;fontColor=#173269;fillColor=#fffdf8;strokeColor=#dfaa48;strokeWidth=1.6;dashed=1;dashPattern=6 4;" value="&lt;b&gt;Daily email digest&lt;/b&gt;&lt;br&gt;&lt;br&gt;Format selected event summaries&lt;br&gt;Send to configured recipients" vertex="1">
+          <mxGeometry height="116" width="250" x="980" y="130" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" edge="1" parent="1" source="airflow" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;jettySize=auto;orthogonalLoop=1;strokeColor=#cc861c;strokeWidth=2;endArrow=block;endFill=1;dashed=1;dashPattern=5 5;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.48;entryY=0;entryDx=0;entryDy=0;" target="search" value="DAILY RUN">
+          <mxGeometry relative="1" x="-0.7783" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="airflow" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;jettySize=auto;orthogonalLoop=1;strokeColor=#cc861c;strokeWidth=2;endArrow=block;endFill=1;dashed=1;dashPattern=5 5;exitX=1;exitY=0.62;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="email" value="SCHEDULE">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" edge="1" parent="1" source="search" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;jettySize=auto;orthogonalLoop=1;strokeColor=#4385e8;strokeWidth=2;endArrow=block;endFill=1;exitX=1;exitY=0.53;exitDx=0;exitDy=0;entryX=0;entryY=0.53;entryDx=0;entryDy=0;" target="ingest" value="RESULTS">
+          <mxGeometry relative="1" y="13" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e4" edge="1" parent="1" source="ingest" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;jettySize=auto;orthogonalLoop=1;strokeColor=#4385e8;strokeWidth=2;endArrow=block;endFill=1;exitX=1;exitY=0.53;exitDx=0;exitDy=0;entryX=0;entryY=0.53;entryDx=0;entryDy=0;" target="grouping" value="ARTICLES">
+          <mxGeometry relative="1" x="0.0884" y="13" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e5" edge="1" parent="1" source="grouping" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;jettySize=auto;orthogonalLoop=1;strokeColor=#4385e8;strokeWidth=2;endArrow=block;endFill=1;exitX=1;exitY=0.53;exitDx=0;exitDy=0;entryX=0;entryY=0.53;entryDx=0;entryDy=0;" target="resolution" value="GROUPS">
+          <mxGeometry relative="1" x="0.0551" y="13" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e6" edge="1" parent="1" source="resolution" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;jettySize=auto;orthogonalLoop=1;strokeColor=#4385e8;strokeWidth=2;endArrow=block;endFill=1;exitX=1;exitY=0.53;exitDx=0;exitDy=0;entryX=0;entryY=0.53;entryDx=0;entryDy=0;" target="enrichment" value="EVENTS">
+          <mxGeometry relative="1" x="-0.0865" y="13" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e7" edge="1" parent="1" source="ingest" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;jettySize=auto;orthogonalLoop=1;strokeColor=#638ab7;strokeWidth=2;endArrow=block;endFill=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="postgres" value="ARTICLE + VECTOR">
+          <mxGeometry relative="1" x="-0.2541" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" edge="1" parent="1" source="enrichment" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;jettySize=auto;orthogonalLoop=1;strokeColor=#638ab7;strokeWidth=2;endArrow=block;endFill=1;exitX=0.42;exitY=1;exitDx=0;exitDy=0;entryX=0.75;entryY=0;entryDx=0;entryDy=0;" target="postgres" value="PERSIST">
+          <mxGeometry relative="1" x="-0.2373" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1339.2" y="500" />
+              <mxPoint x="781.5" y="500" />
+            </Array>
+            <mxPoint x="910" y="660" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e10" edge="1" parent="1" source="enrichment" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;jettySize=auto;orthogonalLoop=1;strokeColor=#27a871;strokeWidth=2;endArrow=block;endFill=1;dashed=1;dashPattern=5 5;exitX=0.25;exitY=1;exitDx=0;exitDy=0;entryX=0.75;entryY=0;entryDx=0;entryDy=0;" target="evaluation" value="">
+          <mxGeometry relative="1" x="0.6129" y="-40" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1295" y="530" />
+              <mxPoint x="1130" y="530" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="cKt6ISNuzT-a-RUrxiY5-2" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;" value="&lt;span style=&quot;color: rgb(37, 70, 124); font-size: 16px; font-weight: 700; text-align: left;&quot;&gt;IMPLEMENTED · NEWS-TO-EVENT PIPELINE&lt;/span&gt;" vertex="1">
+          <mxGeometry height="30" width="362" x="170" y="270" as="geometry" />
+        </mxCell>
+        <mxCell id="cKt6ISNuzT-a-RUrxiY5-5" edge="1" parent="1" source="postgres" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;jettySize=auto;orthogonalLoop=1;strokeColor=#638ab7;strokeWidth=2;endArrow=block;endFill=1;entryX=0;entryY=0.75;entryDx=0;entryDy=0;" target="grouping" value="SIIMILAR CONTEXT">
+          <mxGeometry relative="1" x="-0.2541" as="geometry">
+            <mxPoint x="670" y="540" as="sourcePoint" />
+            <mxPoint x="785" y="706" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="cKt6ISNuzT-a-RUrxiY5-6" edge="1" parent="1" source="resolution" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;jettySize=auto;orthogonalLoop=1;strokeColor=#27a871;strokeWidth=2;endArrow=block;endFill=1;dashed=1;dashPattern=5 5;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="evaluation" value="">
+          <mxGeometry relative="1" x="0.8476" y="-40" as="geometry">
+            <mxPoint as="offset" />
+            <mxPoint x="1345" y="520" as="sourcePoint" />
+            <mxPoint x="1290" y="620" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="cKt6ISNuzT-a-RUrxiY5-7" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;" value="&lt;span style=&quot;font-size: 11px; white-space: nowrap; background-color: rgb(255, 255, 255);&quot;&gt;ASYNC JUDGING&lt;/span&gt;" vertex="1">
+          <mxGeometry height="30" width="60" x="1049" y="530" as="geometry" />
+        </mxCell>
+        <mxCell id="cKt6ISNuzT-a-RUrxiY5-8" edge="1" parent="1" source="grouping" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;jettySize=auto;orthogonalLoop=1;strokeColor=#27a871;strokeWidth=2;endArrow=block;endFill=1;dashed=1;dashPattern=5 5;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.25;entryY=0;entryDx=0;entryDy=0;" target="evaluation" value="">
+          <mxGeometry relative="1" x="0.9209" y="-40" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="770" y="530" />
+              <mxPoint x="990" y="530" />
+            </Array>
+            <mxPoint x="880" y="500" as="sourcePoint" />
+            <mxPoint x="990" y="600" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

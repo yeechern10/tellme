@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1120" viewBox="0 0 1600 1120">
+<defs>
+  <linearGradient id="bg" x2="0" y2="1"><stop stop-color="#f9fcff"/><stop offset="1" stop-color="#eef5ff"/></linearGradient>
+  <linearGradient id="blue" x2="1" y2="1"><stop stop-color="#eff7ff"/><stop offset="1" stop-color="#e0efff"/></linearGradient>
+  <linearGradient id="violet" x2="1" y2="1"><stop stop-color="#f7f2ff"/><stop offset="1" stop-color="#eee6ff"/></linearGradient>
+  <linearGradient id="green" x2="1" y2="1"><stop stop-color="#effcf6"/><stop offset="1" stop-color="#ddf7e9"/></linearGradient>
+  <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#234775" flood-opacity=".11"/></filter>
+  <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#4385e8"/></marker>
+  <style>
+   text{font-family:Inter,"Segoe UI",Arial,sans-serif;fill:#172f65}.title{font-size:29px;font-weight:750}.subtitle{font-size:15px;fill:#55739f}.head{font-size:17px;font-weight:700}.num{font-size:15px;font-weight:800;fill:white}.label{font-size:14px;font-weight:650}.small{font-size:12px;fill:#587096}.tiny{font-size:11px;fill:#587096}.bullet{font-size:13px;fill:#314c77}.box{stroke-width:1.5}.arrow{stroke:#4385e8;stroke-width:2.6;fill:none;marker-end:url(#arrow)}.dotted{stroke-dasharray:6 5}
+  </style>
+</defs>
+<rect width="1600" height="1000" fill="url(#bg)"/>
+<text x="800" y="48" text-anchor="middle" class="title">tellme — Automated News-to-Email Pipeline</text>
+<text x="800" y="76" text-anchor="middle" class="subtitle">Airflow schedule → Search → Enrich → Group → Resolve → Summarize → Match → Email</text>
+
+<!-- New automation band -->
+<g filter="url(#shadow)"><rect x="30" y="96" width="1540" height="116" rx="18" fill="#fff8eb" stroke="#e8ac48" stroke-width="1.5"/></g>
+<circle cx="60" cy="128" r="19" fill="#de941e"/><text x="60" y="134" text-anchor="middle" class="num">0</text>
+<text x="88" y="134" class="head">Daily Automation — Apache Airflow</text>
+<text x="1538" y="133" text-anchor="end" class="tiny">NEW · orchestration layer</text>
+<rect x="62" y="151" width="284" height="44" rx="10" fill="#fff" stroke="#f0d08d"/><text x="78" y="179" class="small">Daily schedule · timezone-aware</text>
+<rect x="373" y="151" width="304" height="44" rx="10" fill="#fff" stroke="#f0d08d"/><text x="389" y="179" class="small">DAG tasks · dependencies · run state</text>
+<rect x="704" y="151" width="360" height="44" rx="10" fill="#fff" stroke="#f0d08d"/><text x="720" y="179" class="small">Retries · logs · failure alerts · idempotency</text>
+<rect x="1091" y="151" width="443" height="44" rx="10" fill="#fff" stroke="#f0d08d"/><text x="1107" y="179" class="small">Trigger the existing pipeline for user/topic configuration</text>
+<path d="M346 173H365" class="arrow"/><path d="M677 173H696" class="arrow"/><path d="M1064 173H1083" class="arrow"/>
+<path d="M1250 196V220H153V289" stroke="#d89a32" stroke-width="2.2" stroke-dasharray="6 5" fill="none" marker-end="url(#arrow)"/>
+
+<!-- Main flow cards -->
+<g filter="url(#shadow)">
+ <rect x="30" y="230" width="245" height="500" rx="18" fill="url(#blue)" stroke="#64a5ff" class="box"/>
+ <rect x="300" y="230" width="290" height="500" rx="18" fill="url(#blue)" stroke="#64a5ff" class="box"/>
+ <rect x="615" y="230" width="630" height="500" rx="18" fill="url(#violet)" stroke="#a58aff" class="box"/>
+ <rect x="1270" y="230" width="300" height="500" rx="18" fill="url(#green)" stroke="#51c78b" class="box"/>
+</g>
+<!-- section headers -->
+<g><circle cx="57" cy="260" r="19" fill="#3789f6"/><text x="57" y="266" text-anchor="middle" class="num">1</text><text x="84" y="266" class="head">Search &amp; Collect</text></g>
+<g><circle cx="327" cy="260" r="19" fill="#3789f6"/><text x="327" y="266" text-anchor="middle" class="num">2</text><text x="354" y="266" class="head">Article Enrichment</text></g>
+<g><circle cx="642" cy="260" r="19" fill="#805be8"/><text x="642" y="266" text-anchor="middle" class="num">3</text><text x="669" y="266" class="head">Event Intelligence Agents</text></g>
+<g><circle cx="1297" cy="260" r="19" fill="#20a86a"/><text x="1297" y="266" text-anchor="middle" class="num">4</text><text x="1324" y="266" class="head">Persist &amp; Deliver</text></g>
+
+<!-- input and search -->
+<rect x="52" y="298" width="201" height="86" rx="12" fill="#fff" stroke="#a6cbfa"/>
+<text x="70" y="207" class="label">Search request</text><text x="70" y="231" class="small">Query keywords · time range</text><text x="70" y="250" class="small">Language · search provider</text>
+<rect x="52" y="415" width="201" height="78" rx="12" fill="#fff" stroke="#a6cbfa"/>
+<text x="70" y="326" class="label">News Search API</text><text x="70" y="350" class="small">Brave Search</text>
+<rect x="52" y="524" width="201" height="145" rx="12" fill="#fff" stroke="#a6cbfa" stroke-dasharray="6 5"/>
+<text x="70" y="434" class="label">Article candidates</text><text x="70" y="460" class="bullet">• Search result metadata</text><text x="70" y="484" class="bullet">• Title, URL, source, date</text><text x="70" y="508" class="bullet">• Snippet and query context</text>
+
+<!-- enrichment -->
+<rect x="322" y="298" width="246" height="78" rx="12" fill="#fff" stroke="#a6cbfa"/><text x="342" y="326" class="label">Deduplicate &amp; upsert</text><text x="342" y="351" class="small">URL-based duplicate handling</text>
+<rect x="322" y="400" width="246" height="91" rx="12" fill="#fff" stroke="#a6cbfa"/><text x="342" y="429" class="label">Fetch article content</text><text x="342" y="454" class="small">Extract full text from source URL</text><text x="342" y="475" class="small">Keep status and fetch errors</text>
+<rect x="322" y="515" width="246" height="91" rx="12" fill="#fff" stroke="#a6cbfa"/><text x="342" y="544" class="label">Embed article content</text><text x="342" y="569" class="small">Create vectors for similarity search</text><text x="342" y="590" class="small">Store article and embedding in Postgres</text>
+<rect x="322" y="629" width="246" height="72" rx="12" fill="#e7f2ff" stroke="#a6cbfa"/><text x="342" y="658" class="label">Enriched articles</text><text x="342" y="680" class="small">Text · metadata · vector · status</text>
+
+<!-- Agent pipeline -->
+<rect x="638" y="298" width="584" height="70" rx="12" fill="#fff" stroke="#c7b5ff"/><text x="658" y="326" class="label">Load context from PostgreSQL</text><text x="658" y="350" class="small">Existing article↔event links · similar articles · related events</text>
+<rect x="638" y="389" width="267" height="112" rx="12" fill="#fff" stroke="#c7b5ff"/><circle cx="665" cy="417" r="14" fill="#8864ef"/><text x="665" y="422" text-anchor="middle" class="num" style="font-size:11px">A</text><text x="689" y="422" class="label">Group articles by event</text><text x="657" y="452" class="small">Structured output:</text><text x="657" y="473" class="small">event groups · non-events · uncertain</text>
+<rect x="930" y="389" width="292" height="112" rx="12" fill="#fff" stroke="#c7b5ff"/><circle cx="957" cy="417" r="14" fill="#8864ef"/><text x="957" y="422" text-anchor="middle" class="num" style="font-size:11px">B</text><text x="981" y="422" class="label">Resolve event identity</text><text x="949" y="452" class="small">Match existing events or create new</text><text x="949" y="473" class="small">Uses similar-article and batch context</text>
+<rect x="638" y="523" width="267" height="112" rx="12" fill="#fff" stroke="#c7b5ff"/><circle cx="665" cy="551" r="14" fill="#8864ef"/><text x="665" y="556" text-anchor="middle" class="num" style="font-size:11px">C</text><text x="689" y="556" class="label">Summarize event</text><text x="657" y="586" class="small">Summary · confidence · importance</text><text x="657" y="607" class="small">Published date range</text>
+<rect x="930" y="523" width="292" height="112" rx="12" fill="#fff" stroke="#c7b5ff"/><circle cx="957" cy="551" r="14" fill="#8864ef"/><text x="957" y="556" text-anchor="middle" class="num" style="font-size:11px">D</text><text x="981" y="556" class="label">Match taxonomy keywords</text><text x="949" y="586" class="small">Select from candidate keywords</text><text x="949" y="607" class="small">Using event title and summary</text>
+<rect x="638" y="655" width="584" height="49" rx="11" fill="#f0ebff" stroke="#b9a5ff"/><text x="658" y="685" class="small">All agents use schema-validated structured outputs with retry handling.</text>
+
+<!-- persistence/output -->
+<rect x="1292" y="298" width="256" height="105" rx="12" fill="#fff" stroke="#9addba"/><text x="1312" y="328" class="label">Event records</text><text x="1312" y="353" class="small">Title · summary · date range</text><text x="1312" y="375" class="small">Importance · keywords · articles</text>
+<rect x="1292" y="427" width="256" height="92" rx="12" fill="#fff" stroke="#9addba"/><text x="1312" y="458" class="label">Insert or update</text><text x="1312" y="483" class="small">PostgreSQL event and relationships</text><text x="1312" y="504" class="small">Embedding supports future matching</text>
+<rect x="1292" y="544" width="256" height="83" rx="12" fill="#fff" stroke="#9addba"/><text x="1312" y="573" class="label">Build daily digest</text><text x="1312" y="598" class="small">Format selected event summaries</text><text x="1312" y="617" class="small">For each subscribed user</text>
+<rect x="1292" y="650" width="256" height="50" rx="10" fill="#dff7ea" stroke="#9addba"/><text x="1420" y="672" text-anchor="middle" class="small">Send email · log delivery status</text><text x="1420" y="689" text-anchor="middle" class="tiny">unsubscribe / dedupe aware</text>
+
+<!-- arrows main -->
+<path d="M253 453H286V337H316" class="arrow"/><path d="M445 376V392" class="arrow"/><path d="M445 491V507" class="arrow"/><path d="M445 606V622" class="arrow"/>
+<path d="M568 665H601V333H632" class="arrow"/>
+<path d="M930 368V378H771V383" class="arrow"/><path d="M905 445H922" class="arrow"/>
+<path d="M1076 501V512H771V517" class="arrow"/><path d="M905 579H922" class="arrow"/>
+<path d="M1222 579H1257V348H1286" class="arrow"/>
+<path d="M1420 403V420" class="arrow"/><path d="M1420 519V537" class="arrow"/><path d="M1420 627V643" class="arrow"/>
+
+<!-- evaluation sidecar -->
+<rect x="30" y="760" width="1540" height="267" rx="18" fill="#fff" stroke="#75a9ef" stroke-width="1.5" filter="url(#shadow)"/>
+<circle cx="60" cy="792" r="19" fill="#e99a28"/><text x="60" y="798" text-anchor="middle" class="num">5</text><text x="88" y="798" class="head">Background Evaluation &amp; Observability</text>
+<text x="1540" y="797" text-anchor="end" class="small">Runs alongside the main pipeline when a judger is configured</text>
+<rect x="62" y="829" width="310" height="124" rx="13" fill="#fff8eb" stroke="#f1c475"/><text x="84" y="859" class="label">Agent input + structured output</text><text x="84" y="886" class="small">Grouping · resolution · summary</text><text x="84" y="908" class="small">Keyword matching</text><text x="84" y="934" class="tiny">Captured as trace observations</text>
+<rect x="425" y="829" width="310" height="124" rx="13" fill="#fff8eb" stroke="#f1c475"/><text x="447" y="859" class="label">Judger agent</text><text x="447" y="886" class="small">Scores output against input</text><text x="447" y="908" class="small">Schema validated · retry capable</text><text x="447" y="934" class="tiny">Scheduled as a background task</text>
+<rect x="788" y="829" width="310" height="124" rx="13" fill="#fff8eb" stroke="#f1c475"/><text x="810" y="859" class="label">Quality signals</text><text x="810" y="886" class="small">Judger scores by output dimension</text><text x="810" y="908" class="small">Agent attempt count</text><text x="810" y="934" class="tiny">Supports monitoring and iteration</text>
+<rect x="1151" y="829" width="383" height="124" rx="13" fill="#fff8eb" stroke="#f1c475"/><text x="1173" y="859" class="label">Langfuse</text><text x="1173" y="886" class="small">Trace · observation · score</text><text x="1173" y="908" class="small">Records agent and judger evaluations</text><text x="1173" y="934" class="tiny">Evaluation is off the critical response path</text>
+<path d="M372 891H417" class="arrow"/><path d="M735 891H780" class="arrow"/><path d="M1098 891H1143" class="arrow"/>
+<path d="M920 730V750H217V821" stroke="#d89a32" stroke-width="2" stroke-dasharray="6 5" fill="none" marker-end="url(#arrow)"/>
+<path d="M1060 730V753H580V821" stroke="#d89a32" stroke-width="2" stroke-dasharray="6 5" fill="none" marker-end="url(#arrow)"/>
+<path d="M1060 730V758H945V821" stroke="#d89a32" stroke-width="2" stroke-dasharray="6 5" fill="none" marker-end="url(#arrow)"/>
+<text x="800" y="995" text-anchor="middle" class="tiny">Dashed amber connectors show asynchronous evaluation from the agent stages.</text>
+
+<!-- legend/footer -->
+<text x="42" y="1077" class="tiny">Core event pipeline and agent evaluation are implemented; Airflow scheduling and email delivery are proposed additions.</text>
+<text x="1557" y="1077" text-anchor="end" class="tiny">Proposed daily flow includes per-user preferences, deduplication, delivery logs and unsubscribe handling.</text>
+</svg>

@@ -2,6 +2,8 @@ from fastapi import APIRouter, Depends, BackgroundTasks, Request
 from pydantic import BaseModel
 from langfuse import observe
 
+from ...llm.detect_event import TokenizerWrapper
+
 from ...core.config import Settings
 from ...schemas import EventRequest, KeywordShow, ArticleShow, EventResponse
 from ..deps import get_settings
@@ -45,12 +47,13 @@ async def build_events(
     event_summary_model_api_key=settings.event_summary_api_key.get_secret_value(),
     event_summary_max_output_tokens=settings.EVENT_SUMMARY_MAX_OUTPUT_TOKENS,
     event_keyword_matching_agent_prompt_version=settings.EVENT_KEYWORD_MATCHING_AGENT_PROMPT_VERSION,
-    event_keyword_matching_model=settings.EVENT_KEYWORD_MATCHING_MODEL,
-    event_keyword_matching_model_source=settings.EVENT_KEYWORD_MATCHING_MODEL_SOURCE,
+    event_keyword_matching_model=settings.EVENT_KEYWORD_MATCHING_AGENT_MODEL,
+    event_keyword_matching_model_source=settings.EVENT_KEYWORD_MATCHING_AGENT_SOURCE,
     event_keyword_matching_model_api_key=settings.event_keyword_matching_api_key.get_secret_value(),
     agent_max_retries=settings.AGENT_MAX_RETRIES,
     log_level=settings.LOG_LEVEL,
     background_tasks=background_tasks,
+    tokenizer=request.app.state.tokenizer,
     article_event_grouping_judger_model=settings.ARTICLE_EVENT_GROUPING_JUDGER_MODEL,
     article_event_grouping_judger_model_source=settings.ARTICLE_EVENT_GROUPING_JUDGER_SOURCE,
     article_event_grouping_judger_api_key=settings.article_event_grouping_judger_api_key.get_secret_value(),

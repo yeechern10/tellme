@@ -1,5 +1,4 @@
 from logging import Logger
-from langchain_ollama import ChatOllama
 from langchain.messages import SystemMessage, HumanMessage
 from psycopg.rows import dict_row
 from uuid import UUID
@@ -16,7 +15,7 @@ from ..domain import Event, Keyword
 from ..db.retrieve import get_event_keywords, get_event_similar_keywords
 from ..llm.prompts import get_prompt
 from ..llm.outputs import EventKeywordMatchingAgentResult, EventKeywordMatchingJudgerResult, SimpleJudgerResult
-from ..packages.raw_message_json import raw_message_json
+from ..packages import raw_message_json, get_llm_client, get_structured_output_client
 from ..llm.invoke import invoke_with_retries
 from ..llm.evaluation.llm_judger import score_agent_output
 from ..packages.observability import get_langfuse_callback_for_current_span
@@ -102,14 +101,24 @@ def match_keywords_to_event (
 
     if logger:
         logger.info(f"Matching keywords for event {event.id} with {len(keyword_ids)} candidate keywords.")
-    if agent_model_source == 'ollama':
-        llm_client = ChatOllama(model=agent_model_name)
-    else:
-        if logger:
-            logger.error(f"Unsupported model source: {agent_model_source}")
-        raise ValueError(f"Unsupported model source: {agent_model_source}")
     
-    llm_client = llm_client.with_structured_output(EventKeywordMatchingAgentResult, include_raw=True)
+    llm_client = get_llm_client(
+        agent_model_source=agent_model_source,
+        agent_model_name=agent_model_name,
+        agent_api_key=agent_api_key,
+        reasoning=False,
+        logger=logger
+    )
+    
+    llm_client = get_structured_output_client(llm_client, agent_model_source, EventKeywordMatchingAgentResult)
+    
+    get_client().update_current_span(
+        metadata={
+            "model_name": agent_model_name,
+            "model_source": agent_model_source,
+            "agent_prompt_version": agent_prompt_version
+        }
+    )
     
     messages = [
         SystemMessage(content=sys_prompt),
@@ -118,7 +127,7 @@ def match_keywords_to_event (
     
     
     callback_handler = get_langfuse_callback_for_current_span()
-    validated = invoke_with_retries(
+    validated, complete_attempts = invoke_with_retries(
         llm_client=llm_client,
         messages=messages,
         parse_fn=EventKeywordMatchingAgentResult.model_validate_json,
@@ -127,11 +136,24 @@ def match_keywords_to_event (
         logger=logger
     )
     
+    get_client().create_score(
+        trace_id=get_client().get_current_trace_id(),
+        observation_id=get_client().get_current_observation_id(),
+        name="match_keyword_attempts",
+        value=complete_attempts,
+        data_type="NUMERIC",
+        score_id=f"{get_client().get_current_trace_id()}-match_keyword_attempts",
+        metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "agent_prompt_version": agent_prompt_version}
+    )
+    
     if background_tasks and judger_model_name and judger_model_source:
         background_tasks.add_task(
             score_agent_output,
             agent_input=json.dumps(content),
             agent_output=validated.model_dump_json(),
+            agent_model_name=agent_model_name,
+            agent_model_source=agent_model_source,
+            agent_prompt_version=agent_prompt_version,
             trace_id=get_client().get_current_trace_id(),
             observation_id=get_client().get_current_observation_id(),
             judger_name="event_keyword_matching_judger",
@@ -140,7 +162,7 @@ def match_keywords_to_event (
             model_name=judger_model_name,
             model_source=judger_model_source,
             api_key=judger_api_key,
-            prompt_version=judger_prompt_version,
+            judger_prompt_version=judger_prompt_version,
             max_retries=judger_max_retries,
             logger=logger
         )
