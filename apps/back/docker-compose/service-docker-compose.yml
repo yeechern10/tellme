@@ -1,0 +1,12 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: tellme-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../logs:/logs
+      - ../.env:/.env

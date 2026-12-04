@@ -5,21 +5,23 @@ from langchain_deepseek import ChatDeepSeek
 from langchain_openai import ChatOpenAI
 
 def get_llm_client(
-    agent_model_source: str,
-    agent_model_name: str,
-    agent_api_key: str,
+    model_source: str,
+    model_name: str,
+    api_key: str,
     max_output_tokens: Optional[int] = None,
     num_ctx: int = 16384,
+    temperature: float = 0.2,
     reasoning: bool = False,
     logger=None):
 
-    if agent_model_source == "ollama":
+    if model_source == "ollama":
         # The model was stopping near 4096 tokens and returning truncated JSON.
         return ChatOllama(
-            model=agent_model_name,
+            model=model_name,
             num_ctx=num_ctx,
             reasoning=reasoning,
-            num_predict=max_output_tokens
+            num_predict=max_output_tokens,
+            temperature = temperature
         )
     
     if reasoning:
@@ -30,30 +32,32 @@ def get_llm_client(
     else:
         reasoning_config = None
     
-    if agent_model_source == "deepseek":
+    if model_source == "deepseek":
         # DeepSeek Flash defaults to thinking mode. None leaves that default on;
         # explicitly disable it for extraction calls that request reasoning=False.
         deepseek_options = {}
         if not reasoning:
             deepseek_options["extra_body"] = {"thinking": {"type": "disabled"}}
         return ChatDeepSeek(
-            model=agent_model_name,
-            api_key=agent_api_key,
+            model=model_name,
+            api_key=api_key,
             reasoning=reasoning_config,
             max_tokens=max_output_tokens,
+            temperature=temperature,
             **deepseek_options,
         )
-    if agent_model_source == "openai":
+    if model_source == "openai":
         return ChatOpenAI(
-            model=agent_model_name,
-            api_key=agent_api_key,
+            model=model_name,
+            api_key=api_key,
             reasoning=reasoning_config,
             max_tokens=max_output_tokens,
+            temperature=temperature,
         )
 
         
-    logger.error(f"Unsupported model source: {agent_model_source}")
-    raise ValueError(f"Unsupported model source: {agent_model_source}")
+    logger.error(f"Unsupported model source: {model_source}")
+    raise ValueError(f"Unsupported model source: {model_source}")
 
 
 def get_structured_output_client(llm_client, model_source: str, schema, include_raw: bool = True):

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, BackgroundTasks, Request
 from pydantic import BaseModel
-from langfuse import observe
+from langfuse import observe, get_client
 
 from ...llm.detect_event import TokenizerWrapper
 
@@ -51,6 +51,7 @@ async def build_events(
     event_keyword_matching_model_source=settings.EVENT_KEYWORD_MATCHING_AGENT_SOURCE,
     event_keyword_matching_model_api_key=settings.event_keyword_matching_api_key.get_secret_value(),
     agent_max_retries=settings.AGENT_MAX_RETRIES,
+    agent_temperature=settings.AGENT_TEMPERATURE,
     log_level=settings.LOG_LEVEL,
     background_tasks=background_tasks,
     tokenizer=request.app.state.tokenizer,
@@ -71,8 +72,17 @@ async def build_events(
     event_keyword_matching_judger_api_key=settings.event_keyword_matching_judger_api_key.get_secret_value(),
     event_keyword_matching_judger_prompt_version=settings.EVENT_KEYWORD_MATCHING_JUDGER_PROMPT_VERSION,
     judger_max_retries=settings.JUDGER_MAX_RETRIES,
+    judger_temperature=settings.JUDGER_TEMPERATURE,
     embedding_model=request.app.state.embedding_model,
     logger=logger
+    )
+    
+    get_client().update_current_span(
+        metadata={
+            "model_name": settings.EVENT_KEYWORD_MATCHING_AGENT_MODEL,
+            "model_source": settings.EVENT_KEYWORD_MATCHING_AGENT_SOURCE,
+            "temperature": settings.AGENT_TEMPERATURE,            
+        }
     )
     
     response = []

@@ -38,6 +38,7 @@ def article_event_pipeline(
     event_keyword_matching_model_source: str,
     event_keyword_matching_agent_prompt_version: str,
     event_keyword_matching_model_api_key: str,
+    agent_temperature: float = 0.2,
     agent_max_retries: int = 5,
     log_level: int = INFO,
     background_tasks: Optional[BackgroundTasks] = None,
@@ -58,6 +59,7 @@ def article_event_pipeline(
     event_keyword_matching_judger_model_source: Optional[str] = None,
     event_keyword_matching_judger_api_key: Optional[str] = None,
     event_keyword_matching_judger_prompt_version: Optional[str] = None,
+    judger_temperature: float = 0.2,
     judger_max_retries: int = 5,
     embedding_model: Optional[HuggingFaceEmbeddings] = None,
     logger: Optional[Logger]=None,
@@ -144,6 +146,7 @@ def article_event_pipeline(
         agent_model_source=article_event_grouping_model_source,
         agent_api_key=article_event_grouping_model_api_key,
         agent_prompt_version=article_event_grouping_agent_prompt_version,
+        agent_temperature= agent_temperature,
         agent_max_retries=agent_max_retries,
         background_tasks=background_tasks,
         judger_model_name=article_event_grouping_judger_model,
@@ -151,6 +154,7 @@ def article_event_pipeline(
         judger_api_key=article_event_grouping_judger_api_key,
         judger_prompt_version=article_event_grouping_judger_prompt_version,
         judger_max_retries=judger_max_retries,
+        judger_temperature= judger_temperature,
         logger=logger
     )
     
@@ -225,12 +229,14 @@ def article_event_pipeline(
             agent_api_key=event_resolution_model_api_key,
             agent_prompt_version=event_resolution_agent_prompt_version,
             agent_max_retries=agent_max_retries,
+            agent_temperature=agent_temperature,
             background_tasks=background_tasks,
             judger_model_name=event_resolution_judger_model,
             judger_model_source=event_resolution_judger_model_source,
             judger_api_key=event_resolution_judger_api_key,
             judger_prompt_version=event_resolution_judger_prompt_version,
             judger_max_retries=judger_max_retries,
+            judger_temperature=judger_temperature,
             logger=logger
         )
         
@@ -285,6 +291,7 @@ def article_event_pipeline(
             agent_prompt_version=event_summary_agent_prompt_version,
             max_output_tokens=event_summary_max_output_tokens,
             agent_max_retries=agent_max_retries,
+            agent_temperature=agent_temperature,
             background_tasks=background_tasks,
             tokenizer=tokenizer,
             judger_model_name=event_summary_judger_model,
@@ -292,6 +299,7 @@ def article_event_pipeline(
             judger_api_key=event_summary_judger_api_key,
             judger_prompt_version=event_summary_judger_prompt_version,
             judger_max_retries=judger_max_retries,
+            judger_temperature=judger_temperature,
             embedding_model=embedding_model,
             logger=logger
         )
@@ -310,12 +318,14 @@ def article_event_pipeline(
             agent_api_key=event_keyword_matching_model_api_key,
             agent_prompt_version=event_keyword_matching_agent_prompt_version,
             agent_max_retries=agent_max_retries,
+            agent_temperature=agent_temperature,
             background_tasks=background_tasks,
             judger_model_name=event_keyword_matching_judger_model,
             judger_model_source=event_keyword_matching_judger_model_source,
             judger_api_key=event_keyword_matching_judger_api_key,
             judger_prompt_version=event_keyword_matching_judger_prompt_version,
             judger_max_retries=judger_max_retries,
+            judger_temperature=judger_temperature,
             logger=logger
         )
     logger.info("Keyword matching to events completed.")

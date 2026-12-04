@@ -44,12 +44,14 @@ def group_articles_by_event(
     agent_api_key: str,
     agent_prompt_version: str = "latest",
     agent_max_retries: int = 5,
+    agent_temperature: float = 0.2,
     background_tasks: Optional[BackgroundTasks] = None,
     judger_model_name: str = None,
     judger_model_source: str = None,
     judger_api_key: str = None,
     judger_prompt_version: str = "latest",
     judger_max_retries: int = 5,
+    judger_temperature: float = 0.2,
     logger: Logger=None
     ) -> tuple[dict, dict]:
     
@@ -77,10 +79,11 @@ def group_articles_by_event(
     
 
     llm_client = get_llm_client(
-        agent_model_source=agent_model_source,
-        agent_model_name=agent_model_name,
-        agent_api_key=agent_api_key,
+        model_source=agent_model_source,
+        model_name=agent_model_name,
+        api_key=agent_api_key,
         reasoning=False,
+        temperature=agent_temperature,
         logger=logger
     )
     
@@ -94,7 +97,8 @@ def group_articles_by_event(
         metadata={
             "model_name": agent_model_name,
             "model_source": agent_model_source,
-            "agent_prompt_version": agent_prompt_version
+            "prompt_version": agent_prompt_version,
+            "temperature": agent_temperature
         }
     )
 
@@ -109,11 +113,11 @@ def group_articles_by_event(
     get_client().create_score(
         trace_id=get_client().get_current_trace_id(),
         observation_id=get_client().get_current_observation_id(),
-        name="event_grouping_attempts",
+        name="total_attempts",
         value=complete_attempts,
         data_type="NUMERIC",
         score_id=f"{get_client().get_current_trace_id()}-event_grouping_attempts",
-        metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "agent_prompt_version": agent_prompt_version}
+        metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "prompt_version": agent_prompt_version, "temperature": agent_temperature}
     )
     
     # evaluate the grouping result using a judger model at the background
@@ -125,6 +129,7 @@ def group_articles_by_event(
             agent_model_name=agent_model_name,
             agent_model_source=agent_model_source,
             agent_prompt_version=agent_prompt_version,
+            agent_temperature=agent_temperature,
             trace_id=get_langfuse_client().get_current_trace_id(),
             observation_id=get_langfuse_client().get_current_observation_id(),
             judger_name="article_event_grouping_judger",
@@ -132,7 +137,10 @@ def group_articles_by_event(
             output_schema=SimpleJudgerResult,
             model_name=judger_model_name,
             model_source=judger_model_source,
+            judger_model_name=judger_model_name,
+            judger_model_source=judger_model_source,
             judger_prompt_version=judger_prompt_version,
+            judger_temperature=judger_temperature,
             max_retries=judger_max_retries,
             api_key=judger_api_key,
             logger=logger
@@ -152,12 +160,14 @@ def event_resolution(
     agent_api_key: str,
     agent_prompt_version: str = "latest",
     agent_max_retries: int = 5,
+    agent_temperature: float = 0.2,
     background_tasks: Optional[BackgroundTasks] = None,
     judger_model_name: str = None,
     judger_model_source: str = None,
     judger_api_key: str = None,
     judger_prompt_version: str = "latest",
     judger_max_retries: int = 5,
+    judger_temperature: float = 0.2,
     logger: Logger = None) -> dict:
     
     callback_handler = get_langfuse_callback_for_current_span()
@@ -195,9 +205,10 @@ def event_resolution(
     }
     
     llm_client = get_llm_client(
-        agent_model_source=agent_model_source,
-        agent_model_name=agent_model_name,
-        agent_api_key=agent_api_key
+        model_source=agent_model_source,
+        model_name=agent_model_name,
+        api_key=agent_api_key,
+        temperature=agent_temperature
     )
       
     llm_client = get_structured_output_client(llm_client, agent_model_source, EventResolutionAgentResult)
@@ -210,7 +221,8 @@ def event_resolution(
         metadata={
             "model_name": agent_model_name,
             "model_source": agent_model_source,
-            "agent_prompt_version": agent_prompt_version
+            "prompt_version": agent_prompt_version,
+            "temperature": agent_temperature
         }
     )
     
@@ -225,11 +237,11 @@ def event_resolution(
     get_client().create_score(
         trace_id=get_client().get_current_trace_id(),
         observation_id=get_client().get_current_observation_id(),
-        name="event_resolution_attempts",
+        name="total_attempts",
         value=complete_attempts,
         data_type="NUMERIC",
         score_id=f"{get_client().get_current_trace_id()}-event_resolution_attempts",
-        metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "agent_prompt_version": agent_prompt_version}
+        metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "prompt_version": agent_prompt_version, "temperature": agent_temperature}
     )
     
     # evaluate the resolution result using a judger model at the background
@@ -244,11 +256,15 @@ def event_resolution(
             agent_model_name=agent_model_name,
             agent_model_source=agent_model_source,
             agent_prompt_version=agent_prompt_version,
+            agent_temperature=agent_temperature,
             # output_schema=EventResolutionJudgerResult,
             output_schema=SimpleJudgerResult,
             model_name=judger_model_name,
             model_source=judger_model_source,
+            judger_model_name=judger_model_name,
+            judger_model_source=judger_model_source,
             judger_prompt_version=judger_prompt_version,
+            judger_temperature=judger_temperature,
             max_retries=judger_max_retries,
             api_key=judger_api_key,
             logger=logger
@@ -463,6 +479,7 @@ def event_summary(
     agent_model_source: str,
     agent_api_key: str,
     agent_prompt_version: str = "latest",
+    agent_temperature: float = 0.2,
     max_output_tokens: int = 1000,
     agent_max_retries: int = 5,
     background_tasks: Optional[BackgroundTasks] = None,
@@ -471,6 +488,7 @@ def event_summary(
     judger_model_source: str = None,
     judger_api_key: str = None,
     judger_prompt_version: str = "latest",
+    judger_temperature: float = 0.2,
     judger_max_retries: int = 5,
     embedding_model: Optional[HuggingFaceEmbeddings] = None,
     logger: Logger = None
@@ -511,9 +529,10 @@ def event_summary(
     )
     
     llm_client = get_llm_client(
-        agent_model_source=agent_model_source,
-        agent_model_name=agent_model_name,
-        agent_api_key=agent_api_key,
+        model_source=agent_model_source,
+        model_name=agent_model_name,
+        api_key=agent_api_key,
+        temperature=agent_temperature,
         max_output_tokens=max_output_tokens,
         reasoning=False,
         logger=logger
@@ -525,7 +544,8 @@ def event_summary(
         metadata={
             "model_name": agent_model_name,
             "model_source": agent_model_source,
-            "agent_prompt_version": agent_prompt_version
+            "prompt_version": agent_prompt_version,
+            "temperature": agent_temperature
         }
     )
     
@@ -547,11 +567,11 @@ def event_summary(
         get_client().create_score(
             trace_id=get_client().get_current_trace_id(),
             observation_id=get_client().get_current_observation_id(),
-            name="event_summary_attempts",
+            name="total_attempts",
             value=complete_attempts,
             data_type="NUMERIC",
             score_id=f"{get_client().get_current_trace_id()}-event_summary_attempts",
-            metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "agent_prompt_version": agent_prompt_version}
+            metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "prompt_version": agent_prompt_version, "temperature": agent_temperature}
         )
 
         # evaluate the summary result using a judger model at the background
@@ -563,6 +583,7 @@ def event_summary(
                 agent_model_name=agent_model_name,
                 agent_model_source=agent_model_source,
                 agent_prompt_version=agent_prompt_version,
+                agent_temperature=agent_temperature,
                 trace_id=get_langfuse_client().get_current_trace_id(),
                 observation_id=get_langfuse_client().get_current_observation_id(),
                 judger_name="event_summary_judger",
@@ -570,7 +591,10 @@ def event_summary(
                 output_schema=SimpleJudgerResult,
                 model_name=judger_model_name,
                 model_source=judger_model_source,
+                judger_model_name=judger_model_name,
+                judger_model_source=judger_model_source,
                 judger_prompt_version=judger_prompt_version,
+                judger_temperature=judger_temperature,
                 max_retries=judger_max_retries,
                 api_key=judger_api_key,
                 logger=logger

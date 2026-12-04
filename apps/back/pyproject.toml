@@ -42,10 +42,11 @@ dev = [
 [project.scripts]
 init-keywords = "app.db.init_keywords_table:main"
 tellme = "app.main:main"
+test-event-api = "test.test_event_api:main"
 
 [tool.setuptools.packages.find]
-include = ["app*"]
-exclude = ["logs*", "db*", "tests*"]
+include = ["app*", "test*"]
+exclude = ["logs*", "db*"]
 
 [build-system]
 requires = ["setuptools>=64"]

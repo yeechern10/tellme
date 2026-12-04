@@ -10,6 +10,7 @@ from langfuse import get_client
 
 from ..invoke import invoke_with_retries
 from ..prompts import get_prompt
+from ...packages import get_llm_client
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -49,13 +50,17 @@ def score_agent_output(
     agent_model_name: str,
     agent_model_source: str,
     agent_prompt_version: str,
+    agent_temperature: float,
     trace_id: str,
     observation_id: str,
     judger_name: str,
     output_schema: type[T],
     model_name: str,
     model_source: str,
+    judger_model_name: str,
+    judger_model_source: str,
     judger_prompt_version: str,
+    judger_temperature: float,
     max_retries: int,
     api_key: str,
     logger=None,
@@ -64,10 +69,15 @@ def score_agent_output(
     # callers. Judgers now return a scalar score instead of structured output.
     del output_schema
 
-    if model_source != "ollama":
-        raise ValueError(f"Unsupported model source: {model_source}")
+    llm_client = get_llm_client(
+        model_source=judger_model_source,
+        model_name=judger_model_name,
+        api_key=api_key,
+        temperature=judger_temperature,
+        reasoning=False,
+        logger=logger,
+    )
 
-    llm_client = ChatOllama(model=model_name)
     # Keep the retry helper's include_raw response shape without asking the
     # provider for a schema or tool call.
     llm_client = llm_client | RunnableLambda(
@@ -95,17 +105,18 @@ agent_output:
         get_client().create_score(
             trace_id=trace_id,
             observation_id=observation_id,
-            name=f"{judger_name}.overall_score",
+            name="overall_score",
             value=round(score, 2),
             data_type="NUMERIC",
             score_id=f"{trace_id}-{judger_name}.overall_score",
             metadata={
-                "model_name": model_name,
-                "model_source": model_source,
+                "judger_model_name": model_name,
+                "judger_model_source": model_source,
                 "judger_prompt_version": judger_prompt_version,
-                "agent_model_name": agent_model_name,
-                "agent_model_source": agent_model_source,
-                "agent_prompt_version": agent_prompt_version,
+                "model_name": agent_model_name,
+                "model_source": agent_model_source,
+                "prompt_version": agent_prompt_version,
+                "temperature": agent_temperature,
                 "attempts": attempts,
             },
         )

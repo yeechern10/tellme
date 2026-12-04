@@ -40,9 +40,12 @@ class Settings(BaseSettings):
     DESCRIPTION: str = "Backend API for TellMe application"
     LOG_LEVEL: int = logging.INFO 
     
-    # agent try times
+    # agent and judger settings
     AGENT_MAX_RETRIES: int = 10
-    JUDGER_MAX_RETRIES: int = 20
+    JUDGER_MAX_RETRIES: int = 30
+    AGENT_TEMPERATURE: float = 1
+    JUDGER_TEMPERATURE: float = 1
+    
     
     # agent prompt settings
     CHAT_AGENT_PROMPT_VERSION: str = "latest"

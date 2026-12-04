@@ -2,3 +2,4 @@ name: tellme-server
 
 include:
   - ./docker-compose/pg-db-docker-compose.yml
+  - ./docker-compose/service-docker-compose.yml

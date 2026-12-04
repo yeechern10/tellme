@@ -30,12 +30,14 @@ def match_keywords_to_event (
     agent_api_key: str,
     agent_prompt_version: str,
     agent_max_retries: int = 5,
+    agent_temperature: float = 0.2,
     background_tasks = None,
     judger_model_name: str = None,
     judger_model_source: str = None,
     judger_api_key: str = None,
     judger_prompt_version: str = None,
     judger_max_retries: int = 5,
+    judger_temperature: float = 0.2,
     logger: Logger = None
 ):
     if logger is None:
@@ -103,9 +105,10 @@ def match_keywords_to_event (
         logger.info(f"Matching keywords for event {event.id} with {len(keyword_ids)} candidate keywords.")
     
     llm_client = get_llm_client(
-        agent_model_source=agent_model_source,
-        agent_model_name=agent_model_name,
-        agent_api_key=agent_api_key,
+        model_source=agent_model_source,
+        model_name=agent_model_name,
+        api_key=agent_api_key,
+        temperature=agent_temperature,
         reasoning=False,
         logger=logger
     )
@@ -116,7 +119,8 @@ def match_keywords_to_event (
         metadata={
             "model_name": agent_model_name,
             "model_source": agent_model_source,
-            "agent_prompt_version": agent_prompt_version
+            "prompt_version": agent_prompt_version,
+            "temperature": agent_temperature
         }
     )
     
@@ -139,11 +143,11 @@ def match_keywords_to_event (
     get_client().create_score(
         trace_id=get_client().get_current_trace_id(),
         observation_id=get_client().get_current_observation_id(),
-        name="match_keyword_attempts",
+        name="total_attempts",
         value=complete_attempts,
         data_type="NUMERIC",
         score_id=f"{get_client().get_current_trace_id()}-match_keyword_attempts",
-        metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "agent_prompt_version": agent_prompt_version}
+        metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "prompt_version": agent_prompt_version, "temperature": agent_temperature}
     )
     
     if background_tasks and judger_model_name and judger_model_source:
@@ -154,6 +158,7 @@ def match_keywords_to_event (
             agent_model_name=agent_model_name,
             agent_model_source=agent_model_source,
             agent_prompt_version=agent_prompt_version,
+            agent_temperature=agent_temperature,
             trace_id=get_client().get_current_trace_id(),
             observation_id=get_client().get_current_observation_id(),
             judger_name="event_keyword_matching_judger",
@@ -162,7 +167,10 @@ def match_keywords_to_event (
             model_name=judger_model_name,
             model_source=judger_model_source,
             api_key=judger_api_key,
+            judger_model_name=judger_model_name,
+            judger_model_source=judger_model_source,
             judger_prompt_version=judger_prompt_version,
+            judger_temperature=judger_temperature,
             max_retries=judger_max_retries,
             logger=logger
         )

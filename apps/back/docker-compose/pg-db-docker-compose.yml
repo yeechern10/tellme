@@ -2,6 +2,7 @@ services:
   postgres:
     image: pgvector/pgvector:0.8.7-pg18-trixie
     container_name: tellme-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_ADMIN}
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD}
