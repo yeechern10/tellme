@@ -8,7 +8,7 @@ from psycopg.rows import dict_row
 
 from ..domain import Article, Event, Keyword
 from ..llm.detect_event import TokenizerWrapper, group_articles_by_event, event_resolution, event_summary
-from ..db.retrieve import get_article_event, get_similar_articles
+from ..db.retrieve import get_article_event, get_event_keywords, get_similar_articles
 from ..db.connect_db import connect_to_postgres
 from ..packages import collect_article_pipeline, get_logger
 from ..llm.match_keyword import match_keywords_to_event
@@ -87,6 +87,13 @@ def article_event_pipeline(
                         EVENTS_DICT,
                         logger=logger
                     )
+
+        # Existing events are returned even when their article group is skipped.
+        # Load their keyword relationships so the API can serialize them fully.
+        for event_id in existed_event_ids:
+            event = EVENTS_DICT.get(event_id)
+            if event:
+                get_event_keywords(cursor, event, KEYWORDS_DICT, logger=logger)
     
     
     # generate ref and ref_id_map for events
@@ -139,6 +146,12 @@ def article_event_pipeline(
                 # add article_id to group_article_ids only if it has no existing event_ids
                 group_article_ids.append(article_id)
                 
+        if not group_article_ids:
+            logger.debug(
+                "Skipping event group %s because no eligible articles remain.",
+                event_group["group_ref"],
+            )
+            continue
         
         # group_article_ids = [article_ref_id_map[ref] for ref in event_group['article_refs']]
         event_groups.append({
@@ -296,23 +309,27 @@ def article_event_pipeline(
     for event_id in existed_event_ids | updated_event_ids| new_event_ids:
         event = EVENTS_DICT.get(event_id)
         if event:
-            if event.id and event.title and event.summary and event.published_at_range and event.importance_score and event.keywords:
+            if (
+                event.id is not None
+                and event.title
+                and event.summary is not None
+                and event.published_at_range is not None
+                and event.importance_score is not None
+            ):
                 event_output.append(event)
             else:
                 if logger:
                     logger.error(f"Event with ID {event_id} is missing required attributes.")
-                    if not event.id:
+                    if event.id is None:
                         logger.error(f"Event with ID {event_id} has no id attribute.")
                     if not event.title:
                         logger.error(f"Event with ID {event_id} has no title attribute.")
                     if not event.summary:
                         logger.error(f"Event with ID {event_id} has no summary attribute.")
-                    if not event.published_at_range:
+                    if event.published_at_range is None:
                         logger.error(f"Event with ID {event_id} has no published_at_range attribute.")
-                    if not event.importance_score:
+                    if event.importance_score is None:
                         logger.error(f"Event with ID {event_id} has no importance_score attribute.")
-                    if not event.keywords:
-                        logger.error(f"Event with ID {event_id} has no keywords attribute.")
 
         else:
             if logger:

@@ -248,9 +248,8 @@ class Settings(BaseSettings):
         prompt_dir = PROMPTS_DIR / cls._PROMPT_DIRS[info.field_name]
         return cls.parse_prompt_version(v, prompt_dir)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _apply_config_fallbacks(cls, data):
+    @model_validator(mode="after")
+    def _apply_config_fallbacks(self):
         TASK_PREFIXES = [
             "ARTICLE_EVENT_GROUPING",
             "EVENT_RESOLUTION",
@@ -260,14 +259,11 @@ class Settings(BaseSettings):
         for prefix in TASK_PREFIXES:
             for role in ["AGENT", "JUDGER"]:
                 s_key, m_key = f"{prefix}_{role}_SOURCE", f"{prefix}_{role}_MODEL"
-                g_src = getattr(cls, f"{role}_SOURCE", None)
-                g_mdl = getattr(cls, f"{role}_MODEL", None)
-                if (getattr(cls, s_key, None) is None or getattr(cls, s_key, None) is None) and g_src is not None:
-                    setattr(cls, s_key, g_src)
-                    setattr(cls, m_key, g_mdl)
-                    
-                    print(f"Fallback applied: {s_key} and {m_key} set to global values.")
-        return data
+                if getattr(self, s_key) is None:
+                    setattr(self, s_key, getattr(self, f"{role}_SOURCE"))
+                if getattr(self, m_key) is None:
+                    setattr(self, m_key, getattr(self, f"{role}_MODEL"))
+        return self
         
 settings = Settings()
 
