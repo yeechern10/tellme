@@ -46,6 +46,9 @@ def article_event_pipeline(
         logger=logger
     )
     
+    if not retrieved_article_dict:
+        logger.warning("No articles retrieved from the search API.")
+        return []
     
     ARTICLES_DICT.update(retrieved_article_dict)
     
