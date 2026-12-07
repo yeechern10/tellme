@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
-from typing import ClassVar
-from pydantic import SecretStr, field_validator, ValidationInfo
+from typing import ClassVar, Optional
+from pydantic import SecretStr, field_validator, ValidationInfo, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 import logging
 import re
@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     JUDGER_MAX_RETRIES: int = 30
     AGENT_TEMPERATURE: float = 1
     JUDGER_TEMPERATURE: float = 1
+    AGENT_SOURCE: str = "deepseek"
+    AGENT_MODEL: str = "deepseek-flash"
+    JUDGER_SOURCE: str = "ollama"
+    JUDGER_MODEL: str = "gemma4:e4b"
+    
     
     
     # agent prompt settings
@@ -80,34 +85,34 @@ class Settings(BaseSettings):
     BRAVE_SEARCH_API_KEY: SecretStr | None = None
     SERPER_API_KEY: SecretStr | None = None
 
-    # ---------- llm ----------
+    # ---------- llm details ----------
     CHAT_AGENT_SOURCE: str = "ollama"
     CHAT_AGENT_MODEL: str = "maternion/minicpm5:2b"
 
-    ARTICLE_EVENT_GROUPING_AGENT_SOURCE: str = "ollama"
-    ARTICLE_EVENT_GROUPING_AGENT_MODEL: str = "gemma4:e4b"
+    ARTICLE_EVENT_GROUPING_AGENT_SOURCE: Optional[str] = None
+    ARTICLE_EVENT_GROUPING_AGENT_MODEL: Optional[str] = None
 
-    EVENT_RESOLUTION_AGENT_SOURCE: str = "ollama"
-    EVENT_RESOLUTION_AGENT_MODEL: str = "gemma4:e4b"
+    EVENT_RESOLUTION_AGENT_SOURCE: Optional[str] = None
+    EVENT_RESOLUTION_AGENT_MODEL: Optional[str] = None
 
-    EVENT_SUMMARY_AGENT_SOURCE: str = "ollama"
-    EVENT_SUMMARY_AGENT_MODEL: str = "gemma4:e4b"
+    EVENT_SUMMARY_AGENT_SOURCE: Optional[str] = None
+    EVENT_SUMMARY_AGENT_MODEL: Optional[str] = None
     EVENT_SUMMARY_AGENT_API_KEY: SecretStr | None = None
 
-    EVENT_KEYWORD_MATCHING_AGENT_SOURCE: str = "ollama"
-    EVENT_KEYWORD_MATCHING_AGENT_MODEL: str = "gemma4:e4b"
-    
-    ARTICLE_EVENT_GROUPING_JUDGER_SOURCE: str = "ollama"
-    ARTICLE_EVENT_GROUPING_JUDGER_MODEL: str = "gemma4:e4b"
-    
-    EVENT_RESOLUTION_JUDGER_SOURCE: str = "ollama"
-    EVENT_RESOLUTION_JUDGER_MODEL: str = "gemma4:e4b"
-    
-    EVENT_SUMMARY_JUDGER_SOURCE: str = "ollama"
-    EVENT_SUMMARY_JUDGER_MODEL: str = "gemma4:e4b"
-    
-    EVENT_KEYWORD_MATCHING_JUDGER_SOURCE: str = "ollama"
-    EVENT_KEYWORD_MATCHING_JUDGER_MODEL: str = "gemma4:e4b"
+    EVENT_KEYWORD_MATCHING_AGENT_SOURCE: Optional[str] = None
+    EVENT_KEYWORD_MATCHING_AGENT_MODEL: Optional[str] = None
+
+    ARTICLE_EVENT_GROUPING_JUDGER_SOURCE: Optional[str] = None
+    ARTICLE_EVENT_GROUPING_JUDGER_MODEL: Optional[str] = None
+
+    EVENT_RESOLUTION_JUDGER_SOURCE: Optional[str] = None
+    EVENT_RESOLUTION_JUDGER_MODEL: Optional[str] = None
+
+    EVENT_SUMMARY_JUDGER_SOURCE: Optional[str] = None
+    EVENT_SUMMARY_JUDGER_MODEL: Optional[str] = None
+
+    EVENT_KEYWORD_MATCHING_JUDGER_SOURCE: Optional[str] = None
+    EVENT_KEYWORD_MATCHING_JUDGER_MODEL: Optional[str] = None
     
     # ---------- api keys ----------
     OPENAI_API_KEY: SecretStr | None = None
@@ -243,6 +248,27 @@ class Settings(BaseSettings):
         prompt_dir = PROMPTS_DIR / cls._PROMPT_DIRS[info.field_name]
         return cls.parse_prompt_version(v, prompt_dir)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_config_fallbacks(cls, data):
+        TASK_PREFIXES = [
+            "ARTICLE_EVENT_GROUPING",
+            "EVENT_RESOLUTION",
+            "EVENT_SUMMARY",
+            "EVENT_KEYWORD_MATCHING",
+        ]
+        for prefix in TASK_PREFIXES:
+            for role in ["AGENT", "JUDGER"]:
+                s_key, m_key = f"{prefix}_{role}_SOURCE", f"{prefix}_{role}_MODEL"
+                g_src = getattr(cls, f"{role}_SOURCE", None)
+                g_mdl = getattr(cls, f"{role}_MODEL", None)
+                if (getattr(cls, s_key, None) is None or getattr(cls, s_key, None) is None) and g_src is not None:
+                    setattr(cls, s_key, g_src)
+                    setattr(cls, m_key, g_mdl)
+                    
+                    print(f"Fallback applied: {s_key} and {m_key} set to global values.")
+        return data
+        
 settings = Settings()
 
 

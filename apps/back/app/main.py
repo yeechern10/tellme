@@ -74,6 +74,7 @@ def main():
         port=8000,
         reload=True,
         workers=1,
+        reload_includes=[".env"],
     )
 
 if __name__ == "__main__":
