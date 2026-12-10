@@ -4,6 +4,8 @@ x-airflow-common: &airflow-common
   image: apache/airflow:3.4.0
   environment:
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: "http://airflow-apiserver:8080/execution/"
+    AIRFLOW__API_AUTH__JWT_SECRET: "${AIRFLOW_JWT_SECRET:-local-only-airflow-jwt-secret-change-before-deploy}"
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: "postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@postgres/airflow"
     AIRFLOW__CORE__FERNET_KEY: "${AIRFLOW_FERNET_KEY:-CwbVZFyaO8dxSsZK98gI7TftABs6RpoW2jX6bho_hYQ=}"
     AIRFLOW__API__SECRET_KEY: "${AIRFLOW_API_SECRET_KEY:-local-only-change-this-secret-key-before-deploy}"
@@ -12,6 +14,13 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/logs/simple_auth_manager_passwords.json.generated
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
     TELLME_EVENTS_BUILD_URL: "${TELLME_EVENTS_BUILD_URL:-http://host.docker.internal:8000/v1/events:build}"
+    TELLME_EMAIL_SMTP_HOST: "${TELLME_EMAIL_SMTP_HOST:-}"
+    TELLME_EMAIL_SMTP_PORT: "${TELLME_EMAIL_SMTP_PORT:-587}"
+    TELLME_EMAIL_SMTP_USERNAME: "${TELLME_EMAIL_SMTP_USERNAME:-}"
+    TELLME_EMAIL_SMTP_PASSWORD: "${TELLME_EMAIL_SMTP_PASSWORD:-}"
+    TELLME_EMAIL_SMTP_SSL: "${TELLME_EMAIL_SMTP_SSL:-}"
+    TELLME_EMAIL_FROM: "${TELLME_EMAIL_FROM:-}"
+    TELLME_EMAIL_TO: "${TELLME_EMAIL_TO:-}"
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
 
   volumes:
