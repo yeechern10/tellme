@@ -37,7 +37,16 @@ docker compose up -d                      # pgvector Postgres (runs sql/init.sql
 
 Airflow, from `apps/dags`: `docker compose up -d`. The UI is at 127.0.0.1:8080. It reaches the API at `host.docker.internal:8000`.
 
-There is no unit test suite, linter config, or CI. `test/` only has the HTTP smoke script and notebooks.
+First-run order: `docker compose up -d` (Postgres) → `uv run init-keywords` (keyword matching needs the seeded table) → `uv run tellme`. A pipeline run also needs the configured LLM endpoints (e.g. a local Ollama for judgers) and Langfuse to be reachable.
+
+There is no unit test suite, linter config, or CI. `test/` only has the HTTP smoke script and notebooks. The smallest end-to-end check is `uv run test-event-api --num 1`, or one request by hand:
+
+```sh
+curl -X POST http://localhost:8000/v1/events:build -H "Content-Type: application/json" \
+  -d '{"query_list": ["central bank interest rates"], "time_range": "pd", "language": "en"}'
+```
+
+Every build calls paid search and LLM APIs and writes to the DB. Don't repeat runs casually; keep `query_list` short and `time_range` at `pd` when testing.
 
 ## Configuration
 
@@ -59,7 +68,7 @@ There is no unit test suite, linter config, or CI. `test/` only has the HTTP smo
 5. `event_summary` (per new or updated event): an LLM writes the summary and importance score, then the event and its relationships are written to the DB here.
 6. `llm/match_keyword.match_keywords_to_event`: an LLM picks IPTC keywords from embedding-similar candidates.
 
-**Ref-ID indirection:** LLMs never see UUIDs. The pipeline assigns short refs (`A_1`, `E_1`, `new_event_N`) and maps them back through `article_ref_id_map` and `event_ref_id_map`. All state is kept in in-memory dicts (`ARTICLES_DICT`, `EVENTS_DICT`, `KEYWORDS_DICT`) of domain objects from `app/domain/entities.py`. When you change agent output schemas, keep the ref fields consistent.
+**Ref-ID indirection** (see hard constraints in `.agent/context.md`): the pipeline assigns short refs (`A_1`, `E_1`, `new_event_N`) and maps them back through `article_ref_id_map` and `event_ref_id_map`. All state is kept in in-memory dicts (`ARTICLES_DICT`, `EVENTS_DICT`, `KEYWORDS_DICT`) of domain objects from `app/domain/entities.py`. When you change agent output schemas, keep the ref fields consistent.
 
 **Agent call pattern** (repeated in each step function):
 - `get_llm_client` → `get_structured_output_client` (DeepSeek is forced to `json_mode`).
@@ -69,7 +78,13 @@ There is no unit test suite, linter config, or CI. `test/` only has the HTTP smo
 
 Output schemas are pydantic models in `app/llm/outputs/`.
 
-**Prompts are versioned files.** They live at `app/llm/prompts/<agent_or_judger_name>/vX.Y.Z.txt`, and each directory has a `CHANGELOG.md`. `"latest"` resolves to the highest semver file, and `deprecated *.txt` names sort lowest. Prompt-version settings are checked at startup, so a missing version fails fast. To change a prompt, add a new version file and a CHANGELOG entry rather than editing an existing version, because Langfuse metadata records `prompt_version`.
+**Prompts are versioned files.** They live at `app/llm/prompts/<agent_or_judger_name>/vX.Y.Z.txt`, and each directory has a `CHANGELOG.md`. `"latest"` resolves to the highest semver file, and `deprecated *.txt` names sort lowest. Prompt-version settings are checked at startup, so a missing version fails fast. Langfuse metadata records `prompt_version`, which is why existing version files are frozen (hard constraint).
+
+**Adding a pipeline step** (agent + judger) touches:
+- `app/core/config.py`: `<STEP>_AGENT_*` / `<STEP>_JUDGER_*` source, model and prompt-version fields; the step prefix in `_apply_config_fallbacks`; `_PROMPT_DIRS` entries; `*_api_key` properties and `check_required_keys`.
+- `app/llm/prompts/<step>_agent/` and `<step>_judger/`, each with `v1.0.0.txt` and `CHANGELOG.md`.
+- An output schema in `app/llm/outputs/`.
+- The step function following the agent call pattern above, passing `judger_name="<step>_judger"` to the background `score_agent_output` task, and wiring it into `article_event_pipeline`.
 
 **Database:** the schema is in `apps/back/sql/init.sql` and uses the pgvector and ltree extensions. Keywords are an IPTC topic tree stored as an ltree `path`. Connections are made with `db/connect_db.connect_to_postgres()` (plain psycopg; it returns `None` on failure). The insert, update and retrieve helpers in `app/db/` take a cursor.
 
