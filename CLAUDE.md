@@ -1,0 +1,76 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Instructions for Claude Code
+
+@.agent/context.md - tech stack, hard constraints, runtime details, testing layout and current baselines.
+@.agent/decisions.md - decision log.
+@.agent/PRD.md - product requirements.
+
+- If I ask to save this plan, save it in a new file under `.agent/plans/`.
+- When you make a design decision, append an entry to `.agent/decisions.md`.
+- Update `.agent/context.md` if you make a change that affects the tech stack, runtime details, or testing layout.
+- **hard constraints must not be regressed.** If a change would violate one, stop and ask me before proceeding.
+
+## Overview
+
+TellMe is a news-event digest system. It searches the web for news on a list of queries, clusters the articles into real-world "events" with a chain of LLM agents, stores everything in Postgres (pgvector + ltree), and returns summarized events tagged with IPTC media-topic keywords. An Airflow DAG calls the API daily and emails the result.
+
+The real code is under `apps/`. Root `main.py`, `docs/`, `infra/`, `packages/` are placeholders. `apps/web/gradio-ui` is an empty scaffold.
+
+- `apps/back`: FastAPI backend, a uv project (Python >= 3.13, package name `tellme`, import root `app`)
+- `apps/dags`: standalone Airflow 3 stack (`build_events_daily.py` + its own docker-compose)
+- `scripts/generate_iptc_synonyms.py`: one-off generator for `apps/back/data/iptc_media_topics_with_synonyms.json`
+
+## Commands
+
+Run these from `apps/back`:
+
+```sh
+uv sync                                   # install deps
+uv run tellme                             # dev server on :8000 with reload (app.main:main)
+uv run init-keywords                      # create and seed the keywords table (IPTC topics + embeddings)
+uv run test-event-api --num 20            # smoke test: POSTs random leaf keywords to a running server
+docker compose up -d                      # pgvector Postgres (runs sql/init.sql on first start) + API container
+```
+
+Airflow, from `apps/dags`: `docker compose up -d`. The UI is at 127.0.0.1:8080. It reaches the API at `host.docker.internal:8000`.
+
+There is no unit test suite, linter config, or CI. `test/` only has the HTTP smoke script and notebooks.
+
+## Configuration
+
+- All settings live in `app/core/config.py` (pydantic-settings). They load from `apps/back/.env` (`app/core/paths.py:ENV_PATH`), not from the repo root.
+- Every pipeline step has an agent and a judger: `ARTICLE_EVENT_GROUPING`, `EVENT_RESOLUTION`, `EVENT_SUMMARY`, `EVENT_KEYWORD_MATCHING`. Each one's `<STEP>_<AGENT|JUDGER>_SOURCE/MODEL` falls back to the global `AGENT_*` or `JUDGER_*` (`_apply_config_fallbacks`).
+- Supported sources are `ollama`, `deepseek`, and `openai` (`app/packages/get_llm_client.py`). API keys are resolved per source by `Settings._get_api_key`. To add a provider, change both places.
+- `SEARCH_API` is `brave` or `serper` and takes the matching `*_API_KEY`.
+- Langfuse keys are needed for tracing. Startup fails if the chat agent's key resolves to `None`.
+
+## Architecture
+
+**Request flow:** `POST /v1/events:build` (`app/api/v1/events.py`, body `EventRequest`: `query_list`, `time_range` of pd/pw/pm/py, `language`) calls `app/core/pipeline.py:article_event_pipeline`. The call is synchronous and runs for a long time; the DAG allows a 900 s timeout. The embedding model (`BAAI/bge-m3`) and the tokenizer are loaded once in the FastAPI lifespan and passed in through `request.app.state`.
+
+**Pipeline stages** (`article_event_pipeline`):
+1. `packages/collect_news.collect_article_pipeline`: search, dedupe, fetch full text (trafilatura, cloudscraper, selenium, playwright), embed, and persist the articles.
+2. Look up DB context. For each article, find existing linked events (`db/retrieve.get_article_event`) and pgvector-similar articles (`get_similar_articles`).
+3. `llm/detect_event.group_articles_by_event`: an LLM groups the new articles into candidate events and marks non-event or uncertain articles.
+4. `event_resolution` (per group): an LLM decides whether to attach the group to an existing event (a similar-article event or one from the same batch) or create a new one.
+5. `event_summary` (per new or updated event): an LLM writes the summary and importance score, then the event and its relationships are written to the DB here.
+6. `llm/match_keyword.match_keywords_to_event`: an LLM picks IPTC keywords from embedding-similar candidates.
+
+**Ref-ID indirection:** LLMs never see UUIDs. The pipeline assigns short refs (`A_1`, `E_1`, `new_event_N`) and maps them back through `article_ref_id_map` and `event_ref_id_map`. All state is kept in in-memory dicts (`ARTICLES_DICT`, `EVENTS_DICT`, `KEYWORDS_DICT`) of domain objects from `app/domain/entities.py`. When you change agent output schemas, keep the ref fields consistent.
+
+**Agent call pattern** (repeated in each step function):
+- `get_llm_client` → `get_structured_output_client` (DeepSeek is forced to `json_mode`).
+- Then `llm/invoke.invoke_with_retries`, which falls back to manual `parse_fn` parsing when auto-parsing fails.
+- Then a Langfuse `total_attempts` score.
+- Then `llm/evaluation/llm_judger.score_agent_output` is queued as a FastAPI `BackgroundTask`. Judgers return a single plain-text numeric score, parsed by `parse_single_score`, which is posted to Langfuse as `overall_score`.
+
+Output schemas are pydantic models in `app/llm/outputs/`.
+
+**Prompts are versioned files.** They live at `app/llm/prompts/<agent_or_judger_name>/vX.Y.Z.txt`, and each directory has a `CHANGELOG.md`. `"latest"` resolves to the highest semver file, and `deprecated *.txt` names sort lowest. Prompt-version settings are checked at startup, so a missing version fails fast. To change a prompt, add a new version file and a CHANGELOG entry rather than editing an existing version, because Langfuse metadata records `prompt_version`.
+
+**Database:** the schema is in `apps/back/sql/init.sql` and uses the pgvector and ltree extensions. Keywords are an IPTC topic tree stored as an ltree `path`. Connections are made with `db/connect_db.connect_to_postgres()` (plain psycopg; it returns `None` on failure). The insert, update and retrieve helpers in `app/db/` take a cursor.
+
+**Logging:** `packages/logger.get_logger(name)` writes to the console and to `apps/back/logs/<name>.log`.
