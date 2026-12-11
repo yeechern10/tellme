@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import ClassVar, Optional
+from typing import ClassVar, Literal, Optional
 from pydantic import SecretStr, field_validator, ValidationInfo, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 import logging
@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     POSTGRES_DB: str = "tellme_db"
 
     # ---------- search ----------
-    SEARCH_API: str = "brave"             # 'brave' | 'serper'
+    SEARCH_API: Literal["brave"] = "brave"  # only Brave is implemented (collect_news.collect_article_pipeline)
     BRAVE_SEARCH_API_KEY: SecretStr | None = None
     SERPER_API_KEY: SecretStr | None = None
 
@@ -190,20 +190,22 @@ class Settings(BaseSettings):
     def event_keyword_matching_judger_api_key(self) -> SecretStr:
         return self._get_api_key(self.EVENT_KEYWORD_MATCHING_JUDGER_SOURCE)
 
-    def check_required_keys(self) -> bool:
-        required_keys = [
-            self.search_api_key,
-            self.article_event_grouping_api_key,
-            self.event_resolution_api_key,
-            self.event_summary_api_key,
-            self.event_keyword_matching_api_key,
-            self.article_event_grouping_judger_api_key,
-            self.event_resolution_judger_api_key,
-            self.event_summary_judger_api_key,
-            self.event_keyword_matching_judger_api_key,
-        ]
-        return all(key is not None for key in required_keys)
-    
+    _SOURCE_KEY_FIELDS: ClassVar[dict[str, str | None]] = {
+        "ollama": None,  # local; OLLAMA_API_KEY is optional
+        "openai": "OPENAI_API_KEY",
+        "deepseek": "DEEPSEEK_API_KEY",
+    }
+
+    def missing_required_keys(self) -> list[str]:
+        """Names of the API-key settings the configured search API and step sources need but are unset."""
+        needed = ["BRAVE_SEARCH_API_KEY"]
+        for prefix in ("ARTICLE_EVENT_GROUPING", "EVENT_RESOLUTION", "EVENT_SUMMARY", "EVENT_KEYWORD_MATCHING"):
+            for role in ("AGENT", "JUDGER"):
+                field = self._SOURCE_KEY_FIELDS.get(getattr(self, f"{prefix}_{role}_SOURCE"))
+                if field and field not in needed:
+                    needed.append(field)
+        return [name for name in needed if not (getattr(self, name) and getattr(self, name).get_secret_value())]
+
     _PROMPT_DIRS: ClassVar[dict[str, str]] = {
     "CHAT_AGENT_PROMPT_VERSION": "chat_agent",
     "ARTICLE_EVENT_GROUPING_AGENT_PROMPT_VERSION": "article_event_grouping_agent",

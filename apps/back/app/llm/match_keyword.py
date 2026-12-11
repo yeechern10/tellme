@@ -7,7 +7,6 @@ from langfuse import observe
 from langfuse import get_client
 
 from ..db.connect_db import connect_to_postgres
-from ..db.update_record import update_event_keywords
 from ..db.insert_record import insert_event_keyword_relationship
 from ..packages import get_logger
 from ..domain import Event, Keyword
@@ -46,6 +45,9 @@ def match_keywords_to_event (
     if not event:
         logger.error(f"Event with ID {event_id} not found in event_dict.")
         return None
+    if event.id is None:
+        logger.warning(f"Event {event.ref_id} was not stored; skipping keyword matching.")
+        return None
     
     with connect_to_postgres() as conn:
         cursor = conn.cursor(row_factory=dict_row)
@@ -67,7 +69,8 @@ def match_keywords_to_event (
             logger=logger
         )
     
-    keyword_ids = set(related_keyword_ids or []) | set(similar_keyword_ids or [])
+    related_keyword_ids = related_keyword_ids or []
+    keyword_ids = set(related_keyword_ids) | set(similar_keyword_ids or [])
     
     # assign reference IDs to keywords and create a mapping from reference ID to keyword ID
     keyword_ref_id_map = {}
@@ -145,7 +148,7 @@ def match_keywords_to_event (
         name="total_attempts",
         value=complete_attempts,
         data_type="NUMERIC",
-        score_id=f"{get_client().get_current_trace_id()}-match_keyword_attempts",
+        score_id=f"{get_client().get_current_trace_id()}-match_keyword_attempts-{event.ref_id}",
         metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "prompt_version": agent_prompt_version, "temperature": agent_temperature}
     )
     
@@ -188,35 +191,23 @@ def match_keywords_to_event (
         for result in results:
             ref_id = result.get("keyword_ref")
             if ref_id not in keyword_ref_id_map:
-                if logger:
-                    logger.warning(f"Reference ID {ref_id} not found in mapping for event {event.id}.")
-                    continue
+                logger.warning(f"LLM returned unknown keyword ref {ref_id!r} for event {event.ref_id}; ignoring it.")
+                continue
             
             keyword_id = keyword_ref_id_map[ref_id]
 
             event.keywords[keyword_id] = (keywords_dict[keyword_id], result.get("relevance_score", 0.0))
             
-            if  keyword_id in related_keyword_ids:
-                # Update the relevance score for keywords that are already related to the database
-                update_event_keywords(
-                    cursor=cursor,
-                    event_id=event.id,
-                    keyword_id=keyword_id,
-                    relevance_score=result.get("relevance_score", 0.0),
-                    reason=result.get("reason", None),
-                    logger=logger
-                )
-            else:
-                # Insert new keyword-event relationship for keywords that are not yet related to the database
-                insert_event_keyword_relationship(
-                    cursor=cursor,
-                    event_id=event.id,
-                    keyword_id=keyword_id,
-                    relevance_score=result.get("relevance_score", 0.0),
-                    reason=result.get("reason", None),
-                    logger=logger
-                )
-                
+            # Upsert: updates the score and reason of keywords already linked on an earlier run.
+            insert_event_keyword_relationship(
+                cursor=cursor,
+                event_id=event.id,
+                keyword_id=keyword_id,
+                relevance_score=result.get("relevance_score", 0.0),
+                reason=result.get("reason", None),
+                logger=logger
+            )
+
             if logger:
                 logger.debug(f"Matched keyword {keyword_id} to event {event.id} with relevance score {result.get('relevance_score', 0.0)}.")
     

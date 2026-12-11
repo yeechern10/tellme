@@ -58,7 +58,7 @@ def test_prepare_baseline_db_copies_keyword_tree(pg_server):
 
 def test_run_once_collects_metrics(app_db, monkeypatch):
     from tests.pipeline.fakes import FakeLLM
-    from tests.pipeline.test_pipeline_characterization import Settings
+    from app.core.config import Settings
 
     llm = FakeLLM()
     monkeypatch.setattr("app.llm.detect_event.get_llm_client", llm.client)

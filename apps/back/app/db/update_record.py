@@ -28,9 +28,10 @@ def update_articles_record(conn: Connection, article: Article, logger: Optional[
                     content = %s,
                     content_status = %s,
                     content_error = %s,
-                    embedding = %s,
+                    embedding = COALESCE(%s::vector, embedding),
                     last_updated = NOW(),
-                    discarded = %s
+                    discarded = %s,
+                    discarded_reason = %s
                 WHERE id = %s
                 RETURNING {returning_fields}
                 """,
@@ -47,6 +48,7 @@ def update_articles_record(conn: Connection, article: Article, logger: Optional[
                     article.content_error,
                     article.embedding,
                     article.discarded,
+                    article.discarded_reason,
                     article.id
                 )
             )
@@ -135,3 +137,16 @@ def update_event_keywords(
     except Exception as e:
         if logger:
             logger.error(f"Unexpected error occurred while updating event keywords: {e}")
+
+
+def mark_articles_discarded(conn: Connection, articles: list[Article], logger: Optional[Logger] = None) -> None:
+    """Persist the grouping agent's non-event verdicts, so later runs skip these articles."""
+    with conn.transaction():
+        conn.cursor().executemany(
+            f"""UPDATE {TABLE_NAMES['articles']}
+                SET discarded = TRUE, discarded_reason = %s, last_updated = NOW()
+                WHERE id = %s""",
+            [(a.discarded_reason, a.id) for a in articles],
+        )
+    if logger:
+        logger.info(f"Marked {len(articles)} article(s) as discarded.")

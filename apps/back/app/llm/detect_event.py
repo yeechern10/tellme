@@ -153,6 +153,7 @@ def event_resolution(
     agent_model_name: str,
     agent_model_source: str,
     agent_api_key: str,
+    group_ref: str = "",
     agent_prompt_version: str = "latest",
     agent_max_retries: int = 5,
     agent_temperature: float = 0.2,
@@ -235,7 +236,7 @@ def event_resolution(
         name="total_attempts",
         value=complete_attempts,
         data_type="NUMERIC",
-        score_id=f"{get_client().get_current_trace_id()}-event_resolution_attempts",
+        score_id=f"{get_client().get_current_trace_id()}-event_resolution_attempts-{group_ref}",
         metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "prompt_version": agent_prompt_version, "temperature": agent_temperature}
     )
     
@@ -334,120 +335,96 @@ class TokenizerWrapper:
         elif self.model_source == "openai":
             return list(self.tokenizer.encode(text, disallowed_special=()))
 
+    def decode(self, ids: list[int], skip_special_tokens: bool = True) -> str:
+        if not self.tokenizer:
+            raise ValueError("Tokenizer is not initialized.")
+
+        if self.model_source in ["ollama", "deepseek"]:
+            return self.tokenizer.decode(ids, skip_special_tokens=skip_special_tokens)
+        return self.tokenizer.decode(list(ids))
+
     
 
-def get_article(article_ids:set[UUID], articles_dict: dict[UUID, Article], logger=None) :
-    for article_id in article_ids:
-        article = articles_dict.get(article_id)
-        if not article:
-            if logger:
-                logger.error(f"Article with ID {article_id} not found in articles_dict.")
-            continue
-        
-        yield article
+def _summary_article(article: Article, content: str, truncated: bool) -> dict:
+    """One entry of the summary prompt's `articles` list (event_summary_agent prompt, Input section)."""
+    return {
+        "article_title": article.title,
+        "article_source": article.source,
+        "article_published_at": article.published_at.isoformat() if article.published_at else None,
+        "article_content": content,
+        "content_truncated": truncated,
+    }
 
-def get_prefix(article:Article):
-    prefix = f"article_title: {article.title}\narticle_source: {article.source}\narticle_published_at: {article.published_at.strftime('%Y-%m-%d %H:%M %z')}\narticle_content:\n"
-
-    return prefix
 
 def get_contents(
-    article_ids:set[UUID],
+    article_ids: set[UUID],
     articles_dict: dict[UUID, Article],
     model_name: str,
     model_source: str,
     sys_prompt: str,
     max_output_tokens: int,
     tokenizer: TokenizerWrapper = None,
-    logger=None
-    ) -> list[list[str]]:
-    CONTEXT_WINDOW_SIZE = get_model_context_window_size(model_name, model_source, logger)
-    MAX_INPUT_TOKENS = CONTEXT_WINDOW_SIZE - max_output_tokens - 1000  # Reserve some buffer for system and human messages
-    
+    logger=None,
+    reserved_tokens: int = 0,
+    max_input_tokens: Optional[int] = None,
+    ) -> list[list[dict]]:
+    """Split the articles into batches of summary-prompt article dicts that fit the model's input budget.
 
-    contents = []
-    
-    if not tokenizer:
-        TOKENIZER = TokenizerWrapper(model_name, model_source, logger)
-    else:
-        TOKENIZER = tokenizer
+    Articles are ordered oldest first. An article uses its full text, or its snippet (marked truncated) when
+    there is none; articles with neither are skipped. An article too long for one batch is split into chunks,
+    one per batch, each marked truncated. `reserved_tokens` covers the rest of the user message (the event
+    part of the JSON); `max_input_tokens` overrides the model's context window minus the output budget.
+    """
+    if max_input_tokens is None:
+        context_window = get_model_context_window_size(model_name, model_source, logger)
+        max_input_tokens = context_window - max_output_tokens - 1000  # buffer for message framing
+    tokenizer = tokenizer or TokenizerWrapper(model_name, model_source, logger)
 
-    sys_prompt_token_length = len(TOKENIZER.encode(sys_prompt, add_special_tokens=True))
-    
-    token_length = sys_prompt_token_length
-    content = []
-    article_generator = get_article(article_ids, articles_dict, logger)
-    truncated_info_token_length = len(TOKENIZER.encode("\ncontent_truncated: True\n", add_special_tokens=True))
-    
-    while True:
-        article = next(article_generator, None)
-        if not article:
-            break #break the loop if there are no more articles
-        
-        prefix = get_prefix(article)
-        prefix_token_length = len(TOKENIZER.encode(prefix, add_special_tokens=True))
-        
+    def count(text: str) -> int:
+        return len(tokenizer.encode(text, add_special_tokens=False))
 
-        if article.content:
-            article_content = article.content
-            truncated = False
-        else:
-            article_content = article.snippet
-            truncated = True
-        
-        if not article_content:
+    budget = max_input_tokens - count(sys_prompt) - reserved_tokens
+    articles = [articles_dict[i] for i in article_ids if i in articles_dict]
+    articles.sort(key=lambda a: (a.published_at is None, a.published_at or datetime.min, a.title))
+
+    batches: list[list[dict]] = []
+    batch: list[dict] = []
+    used = 0
+    for article in articles:
+        text = article.content or article.snippet
+        if not text:
             if logger:
                 logger.warning(f"Article {article.id} has no content or snippet. Skipping this article.")
             continue
-        
-        token_left = MAX_INPUT_TOKENS - token_length - prefix_token_length - truncated_info_token_length # calculate the remaining token space with last loop's token_length and the new prefix_token_length and truncated_info_token_length
+        item = _summary_article(article, text, truncated=not article.content)
+        size = count(json.dumps(item))
+        if used + size <= budget:
+            batch.append(item)
+            used += size
+            continue
+        if size <= budget:  # fits in a batch of its own
+            batches.append(batch)
+            batch, used = [item], size
+            continue
 
-        if token_left <= 100:
-            contents.append(content)
-            content = []
-            token_length = sys_prompt_token_length
-        
-            # Refresh token_left after resetting content and token_length
-            token_left = MAX_INPUT_TOKENS - token_length - prefix_token_length - truncated_info_token_length
-        
-        
-            if token_left <= 100:
-                if logger:
-                    logger.warning(f"Not enough token space left for article {article.id} after adding prefix. Skipping this article.")
-                # preventing the prefix of articles too large
-                continue
-        
+        # Longer than a whole batch: split the text into chunks, each in its own batch.
+        overhead = count(json.dumps(_summary_article(article, "", truncated=True)))
+        room = budget - overhead
+        if room < 50:
+            if logger:
+                logger.warning(f"No token budget left for article {article.id}. Skipping this article.")
+            continue
+        if batch:
+            batches.append(batch)
+            batch, used = [], 0
+        ids = tokenizer.encode(text, add_special_tokens=False)
+        for start in range(0, len(ids), room):
+            chunk = tokenizer.decode(ids[start:start + room], skip_special_tokens=True)
+            batches.append([_summary_article(article, chunk, truncated=True)])
 
-        article_content_ids = TOKENIZER.encode(article_content, add_special_tokens=True)
-        article_content_token_length = len(article_content_ids)
-        
-        if article_content_token_length + truncated_info_token_length > token_left:
-            # chunk the article into parts
-            start_idx = 0
-            end_idx = start_idx + token_left
-            chunk_idx = 0
-            while start_idx < article_content_token_length:
-                truncated = True
-                truncated_article_content_ids = article_content_ids[start_idx:end_idx]
-                truncated_article_content = TOKENIZER.decode(truncated_article_content_ids, skip_special_tokens=True)
-                contents.append(content + [f"{prefix}{truncated_article_content}\ncontent_truncated: {truncated} (chunk_{chunk_idx})\n"])
-                chunk_idx += 1
-                content = [] #clear content for the next batch
-                token_length = sys_prompt_token_length
-                token_left = MAX_INPUT_TOKENS - token_length - prefix_token_length - truncated_info_token_length
-                
-                start_idx = end_idx
-                end_idx = start_idx + token_left  # leave some buffer for safety
-            
-        else:
-            # if the article content fits within the remaining token limit, add it to the content
-            content.append(f"{prefix}{article_content}\ncontent_truncated: {truncated}\n")
-            token_length += prefix_token_length + article_content_token_length + truncated_info_token_length
-    
-    if content:
-        contents.append(content)
-
-    return contents
+    if batch:
+        batches.append(batch)
+    return [b for b in batches if b]
 
 def get_published_at_range(
     event: Event,
@@ -512,6 +489,15 @@ def event_summary(
                 logger.warning(f"No new articles to summarize for event {event_id}, and no existing summary found. Proceeding with summary generation using existing articles.")
             new_article_ids = event.article_ids  # Use existing articles for summary generation
     
+    def event_input() -> dict:
+        return {
+            "event_title": event.title,
+            "current_summary": event.summary,
+            "current_confidence_score": event.confidence_score,
+            "current_importance_score": event.importance_score,
+        }
+
+    # The event part of the message grows by at most one summary (max_output_tokens) between batches.
     contents = get_contents(
         article_ids=new_article_ids,
         articles_dict=articles_dict,
@@ -520,9 +506,20 @@ def event_summary(
         sys_prompt=sys_prompt,
         max_output_tokens=max_output_tokens,
         tokenizer=tokenizer,
-        logger=logger
+        logger=logger,
+        reserved_tokens=max_output_tokens + 200 + len(json.dumps(event_input())),
     )
-    
+
+    if not contents:
+        if logger:
+            logger.warning(f"Event {event.ref_id} has no article text to summarize.")
+        if event.id is None:
+            return None  # never store an event without a summary
+        with (connect_to_postgres() as conn, conn.transaction()):
+            insert_event_article_relationships(conn.cursor(row_factory=dict_row), event, logger=logger)
+        _attach_new_articles(event, new_article_ids, articles_dict)
+        return None
+
     llm_client = get_llm_client(
         model_source=agent_model_source,
         model_name=agent_model_name,
@@ -544,13 +541,14 @@ def event_summary(
         }
     )
     
-    for content_batch in contents:
+    for batch_index, content_batch in enumerate(contents, start=1):
+        # Each batch sees the summary written from the batches before it.
+        user_content = json.dumps({"event": event_input(), "articles": content_batch}, default=json_default)
         messages=[
             SystemMessage(content=sys_prompt),
-            HumanMessage(content="\n".join(content_batch))
+            HumanMessage(content=user_content)
         ]
-        
-        
+
         validated, complete_attempts = invoke_with_retries(
             llm_client, messages,
             parse_fn=EventSummaryAgentResult.model_validate_json,
@@ -565,7 +563,7 @@ def event_summary(
             name="total_attempts",
             value=complete_attempts,
             data_type="NUMERIC",
-            score_id=f"{get_client().get_current_trace_id()}-event_summary_attempts",
+            score_id=f"{get_client().get_current_trace_id()}-event_summary_attempts-{event.ref_id}-{batch_index}",
             metadata={"final_status": "success", "total_attempts": complete_attempts, "model_name": agent_model_name, "model_source": agent_model_source, "prompt_version": agent_prompt_version, "temperature": agent_temperature}
         )
 
@@ -573,7 +571,7 @@ def event_summary(
         if background_tasks and judger_model_name and judger_model_source:
             background_tasks.add_task(
                 score_agent_output,
-                agent_input="\n".join(content_batch),
+                agent_input=user_content,
                 agent_output=validated.model_dump_json(),
                 agent_model_name=agent_model_name,
                 agent_model_source=agent_model_source,
@@ -582,7 +580,6 @@ def event_summary(
                 trace_id=get_langfuse_client().get_current_trace_id(),
                 observation_id=get_langfuse_client().get_current_observation_id(),
                 judger_name="event_summary_judger",
-                # output_schema=EventSummaryJudgerResult,
                 output_schema=SimpleJudgerResult,
                 model_name=judger_model_name,
                 model_source=judger_model_source,
@@ -594,43 +591,33 @@ def event_summary(
                 api_key=judger_api_key,
                 logger=logger
             )
-        
 
-        # Update the event summary and scores
         event.summary = validated.summary
         event.confidence_score = validated.confidence_score
         event.importance_score = validated.importance_score
-        event.published_at_range_start, event.published_at_range_end = get_published_at_range(event, articles_dict, event.published_at_range_start, event.published_at_range_end)
-
-        # Update article_ids with the new articles
-        event.article_ids.update(new_article_ids)
-        for article_id in new_article_ids:
-            article = articles_dict.get(article_id)
-            if article:
-                event.articles[article_id] = article  # Add the article to the event's articles dictionary
 
         if logger:
-            logger.info(f"Updated event {event_id} summary and scores from LLM.")
-            logger.debug(f"Event {event_id} summary: {validated.summary} confidence score: {validated.confidence_score} importance score: {validated.importance_score}")
-        
-    
+            logger.debug(f"Event {event.ref_id} summary after batch {batch_index}/{len(contents)}: {validated.summary}")
+
+    _attach_new_articles(event, new_article_ids, articles_dict)
+    event.published_at_range_start, event.published_at_range_end = get_published_at_range(
+        event, articles_dict, event.published_at_range_start, event.published_at_range_end)
+
     # Embedding event title and summary for future vector search
     embedding_event(event, embedding_model = embedding_model)
     
     with (connect_to_postgres() as conn, conn.transaction()):
         cursor = conn.cursor(row_factory=dict_row )
         if not event.id :
-            # if the event has no ID, it means it's a new event, insert it into the db
             insert_events_record(cursor, event, logger=logger)
-    
         else:
-            # if the event already exists, update it in the db
             update_event_summary(cursor, event, logger=logger)
-            
-        # save the event-article relationships into the database
         insert_event_article_relationships(cursor, event, logger=logger)
- 
 
-                
-            
-                
+
+def _attach_new_articles(event: Event, article_ids: set[UUID], articles_dict: dict[UUID, Article]) -> None:
+    event.article_ids.update(article_ids)
+    for article_id in article_ids:
+        article = articles_dict.get(article_id)
+        if article:
+            event.articles[article_id] = article

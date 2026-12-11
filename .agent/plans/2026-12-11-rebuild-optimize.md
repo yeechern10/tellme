@@ -72,6 +72,8 @@ Work happens in worktree `.claude/worktrees/rebuild-optimize`, branch `worktree-
 
 ## Phase 1: correctness fixes (small, test-first)
 
+> Status 2026-12-11: done on `worktree-rebuild-optimize` (target tests in `tests/unit/test_phase1_targets.py`, `tests/db/test_db_helpers.py`, `tests/pipeline/test_pipeline_targets.py`; decisions in `decisions.md`). `init.sql` stays frozen, so its `OR REPLACE`/`IF NOT EXISTS` gaps are left as they are; migration `001` replaces the cascade trigger. Not yet measured against B0.
+
 Each fix gets a failing test first:
 - **TokenizerWrapper:** add `decode`.
 - **`get_article_event`:** fix the None check. DB helpers raise instead of returning `None`; `connect_to_postgres` raises.

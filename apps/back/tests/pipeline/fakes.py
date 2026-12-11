@@ -51,13 +51,26 @@ class FakeEmbeddings:
 
 
 class FakeTokenizer:
-    """Whitespace 'tokens'. No decode(): the real TokenizerWrapper has none either (a Phase 1 bug)."""
+    """Whitespace 'tokens' with a shared vocabulary, so decode(encode(text)) gives the words back."""
 
     model_name = "deepseek-flash"
     model_source = "deepseek"
 
+    def __init__(self):
+        self.vocab: dict[str, int] = {}
+        self.words: list[str] = []
+
     def encode(self, text, add_special_tokens=True):
-        return list(range(len(text.split())))
+        ids = []
+        for word in text.split():
+            if word not in self.vocab:
+                self.vocab[word] = len(self.words)
+                self.words.append(word)
+            ids.append(self.vocab[word])
+        return ids
+
+    def decode(self, ids, skip_special_tokens=True):
+        return " ".join(self.words[i] for i in ids)
 
 
 @dataclass
@@ -94,7 +107,8 @@ class FakeWeb:
         self.fetched.append(url)
         for r in self.results:
             if r.link == url:
-                return r.content, True
+                # Like fetch_article_content: empty extracted text is a failure.
+                return (r.content, True) if r.content else ("failed: Empty content fetched", False)
         return "failed: not found", False
 
 
@@ -147,8 +161,9 @@ def _respond(schema, text: str):
         }]}
 
     if schema is EventSummaryAgentResult:
-        topic = topic_of(text) or "misc"
-        n = text.count("article_title:")
+        payload = json.loads(text)
+        topic = topic_of(payload["event"]["event_title"] + " " + text) or "misc"
+        n = len(payload["articles"])
         return {
             "event_title": _titled(topic),
             "summary": f"{topic.capitalize()} summary from {n} article(s).",
@@ -166,6 +181,28 @@ def _respond(schema, text: str):
         ]}
 
     raise AssertionError(f"unexpected schema {schema}")
+
+
+class FakeLangfuse:
+    """Stands in for langfuse.get_client(); records create_score calls."""
+
+    def __init__(self):
+        self.scores: list[dict] = []
+
+    def __call__(self):
+        return self
+
+    def get_current_trace_id(self):
+        return "trace-1"
+
+    def get_current_observation_id(self):
+        return "obs-1"
+
+    def update_current_span(self, **_kwargs):
+        pass
+
+    def create_score(self, **kwargs):
+        self.scores.append(kwargs)
 
 
 @dataclass
@@ -187,6 +224,8 @@ class FakeLLM:
 
     def __init__(self):
         self.calls: list[LLMCall] = []
+        # schema -> fn(answer dict) -> answer dict, to make the "model" misbehave (e.g. invent refs).
+        self.overrides: dict[type, callable] = {}
 
     def client(self, **_kwargs):
         return self
@@ -198,7 +237,10 @@ class FakeLLM:
             def invoke(self, messages, config=None):
                 call = LLMCall(schema, list(messages))
                 llm.calls.append(call)
-                parsed = schema.model_validate(_respond(schema, call.user_text))
+                answer = _respond(schema, call.user_text)
+                if schema in llm.overrides:
+                    answer = llm.overrides[schema](answer)
+                parsed = schema.model_validate(answer)
                 return {"raw": AIMessage(content=parsed.model_dump_json()), "parsed": parsed, "parsing_error": None}
 
         return _Structured()

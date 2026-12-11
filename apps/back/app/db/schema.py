@@ -14,7 +14,7 @@ TABLE_FIELDS = {
     "articles": [
     "id", "title", "link", "snippet", "published_at", 
     "source", "article_language", "article_type", "content", "content_status",
-    "content_error", "embedding", "created_at", "last_updated", "discarded"
+    "content_error", "embedding", "created_at", "last_updated", "discarded", "discarded_reason"
 ],
     "events": [
     "id", "title", "summary", "published_at_range_start",

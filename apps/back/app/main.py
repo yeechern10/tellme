@@ -21,6 +21,10 @@ async def lifespan(app: FastAPI):
         logger.error("CHAT_AGENT_API_KEY is not set. Please set it in the environment variables.")
         raise HTTPException(status_code=500, detail="CHAT_AGENT_API_KEY is not set.")
     
+    missing = settings.missing_required_keys()
+    if missing:
+        raise RuntimeError(f"Missing required settings in apps/back/.env: {', '.join(missing)}")
+
     logger.info("All required API keys are set. Initializing Langfuse...")
 
     get_langfuse_client()  # registers the global client that get_client() returns

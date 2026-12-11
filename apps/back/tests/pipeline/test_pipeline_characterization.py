@@ -1,14 +1,12 @@
 """Characterization of article_event_pipeline against a real pgvector DB, with every external seam faked.
 
-Guards behaviour that the Phase 2-4 refactors must preserve. Known bugs (re-fetching, `discarded` never
-persisted, summary input format, ...) are deliberately not asserted here; their corrected behaviour lives
-in target tests.
+Guards behaviour that the Phase 2-4 refactors must preserve. The Phase 1 fixes (summary input, re-fetching,
+discarded articles, invented refs, ...) are asserted in test_pipeline_targets.py.
 """
 
 import pytest
 from fastapi import BackgroundTasks
 
-from app.core.config import Settings
 from app.core.pipeline import article_event_pipeline
 from app.llm.outputs import (
     EventGroupingAgentResult,
@@ -16,7 +14,7 @@ from app.llm.outputs import (
     EventResolutionAgentResult,
     EventSummaryAgentResult,
 )
-from tests.pipeline.fakes import UUID_RE, FakeEmbeddings, FakeLLM, FakeTokenizer, FakeWeb, SearchResult, at, topic_vector
+from tests.pipeline.fakes import UUID_RE, FakeEmbeddings, FakeLLM, FakeTokenizer, SearchResult, at
 
 pytestmark = [pytest.mark.db, pytest.mark.characterization]
 
@@ -25,48 +23,6 @@ FLOOD_2 = SearchResult("Riverside flood: residents evacuated", "https://news.tes
 ELECTION = SearchResult("Election results announced in Northland", "https://news.test/election", "The election commission announced results.", at(10, 7))
 OPINION = SearchResult("Opinion: why opinion pages matter", "https://news.test/opinion", "An opinion piece about opinion pages.", at(10, 5))
 FLOOD_3 = SearchResult("Flood damage estimated in Riverside", "https://news.test/flood-3", "Officials estimated the flood damage.", at(11, 8))
-
-
-@pytest.fixture
-def settings() -> Settings:
-    return Settings(
-        _env_file=None,
-        BRAVE_SEARCH_API_KEY="test", DEEPSEEK_API_KEY="test",
-        AGENT_SOURCE="deepseek", AGENT_MODEL="deepseek-flash",
-        JUDGER_SOURCE="ollama", JUDGER_MODEL="gemma4:e4b",
-        AGENT_MAX_RETRIES=2, JUDGER_MAX_RETRIES=2,
-    )
-
-
-@pytest.fixture
-def keywords(app_db) -> dict[str, str]:
-    """A tiny IPTC-like tree: Disaster > Floods, plus Elections. Returns label -> id."""
-    with app_db.connect(autocommit=True) as conn:
-        def add(label, parent=None, vec_text=""):
-            row = conn.execute(
-                # init-keywords always writes a synonyms array (a NULL one breaks Keyword(**row): Phase 1 fix).
-                "INSERT INTO keywords (source_id, label, definition, parent_id, synonyms, keyword_type, embedding) "
-                "VALUES (%s, %s, %s, %s, %s, 'iptc_media_topic', %s::vector) RETURNING id",
-                (f"src-{label}", label, f"{label} definition", parent, [], str(topic_vector(vec_text))),
-            ).fetchone()
-            return row[0]
-
-        disaster = add("Disaster")
-        return {
-            "Disaster": str(disaster),
-            "Floods": str(add("Floods", disaster, "flood")),
-            "Elections": str(add("Elections", None, "election")),
-        }
-
-
-@pytest.fixture
-def fakes(monkeypatch):
-    web, llm = FakeWeb(), FakeLLM()
-    monkeypatch.setattr("app.packages.collect_news.brave_search_articles", web.search)
-    monkeypatch.setattr("app.packages.collect_news.fetch_article_content", web.fetch)
-    monkeypatch.setattr("app.llm.detect_event.get_llm_client", llm.client)
-    monkeypatch.setattr("app.llm.match_keyword.get_llm_client", llm.client)
-    return web, llm
 
 
 def run(settings, web, results, background_tasks=None):

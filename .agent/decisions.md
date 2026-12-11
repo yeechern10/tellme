@@ -49,3 +49,19 @@ Entry format:
 - **Decision:** `uv run baseline record` saves one search + fetch result set (absolute dates, full article text). `uv run baseline run` replays it through the real pipeline with live LLMs, the real embedding model and Langfuse, into a `tellme_baseline` database rebuilt before every run (init.sql + migrations + keywords copied from the main DB). It records latency per stage, tokens and attempts per agent step, failures and judger scores over N runs. Samples are git-ignored because they hold third-party article text; result files (metrics only) are committed and cite the sample's sha256.
 - **Alternatives:** live runs on the daily DAG request (not reproducible); committing samples (redistributes article text).
 - **Consequences:** a baseline is comparable only to runs on the same sample, which must be kept locally. LLM output still varies, so results are distributions. The harness patches module-level names in the pipeline, so Phase 2 refactors must keep it working (it has its own test).
+
+## 2026-12-11: Phase 1 correctness fixes: error handling and data-flow choices
+
+- **Context:** Phase 1 of the rebuild plan fixed the crash paths and wrong results found in review, each test-first (`tests/unit/test_phase1_targets.py`, `tests/db/test_db_helpers.py`, `tests/pipeline/test_pipeline_targets.py`).
+- **Decision:**
+  - DB helpers raise on DB errors (`connect_to_postgres`, the retrieve helpers) instead of logging and returning `None`; a build that hits one fails with the real error.
+  - Insert helpers are upserts (`ON CONFLICT ... RETURNING`, `xmax = 0` tells inserted from existing) inside `connection.transaction()`, a savepoint inside the caller's transaction. This replaces building SQL from the unique-violation message.
+  - Refs an LLM invents (unknown `A_n`, `E_n`, `K_n`) are logged and skipped.
+  - The summary agent gets the JSON its v1.0.0 prompt documents; each batch carries the previous batch's summary as `current_summary`. No prompt file changed.
+  - An event whose articles have neither text nor snippet is not stored; an existing event still gets the article links.
+  - Articles already fetched (`content_status = completed`) are not re-fetched; their stored text and embedding are reused. Brave's absolute `page_age` is preferred over the relative `age`.
+  - `SEARCH_API` accepts only `brave` until another search is implemented; startup fails listing any missing API key.
+  - `ArticleShow.snippet`, `published_at` and `source` became optional (the DB allows null; a null used to make the whole response a 500). The DAG reads only event-level fields, so this is compatible with it.
+  - Re-parenting a keyword now moves its descendants (migration `001`).
+- **Alternatives:** keep returning `None` and check it at every call site (the cause of the original crashes); a new summary prompt version (not needed, the prompt already documents the JSON).
+- **Consequences:** behaviour that changed is listed in the target tests. Agent inputs for the summary step differ from B0 (JSON instead of plain text), and existing events now receive their current summary, so B0 judger scores for summaries are not directly comparable after Phase 1. The real database needs `uv run migrate` for migration `001`.

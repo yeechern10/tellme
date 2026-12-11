@@ -7,8 +7,35 @@ from ...schemas import EventRequest, KeywordShow, ArticleShow, EventResponse
 from ..deps import get_settings
 from ...core.pipeline import article_event_pipeline
 from ...packages import get_logger
+from ...domain import Event
 
 router = APIRouter()
+
+
+def _keyword_path(keyword) -> list[str]:
+    if not keyword.path_str:
+        return [keyword.label]
+    return [part.strip() for part in keyword.path_str.split(">")]
+
+
+def build_event_response(events: list[Event]) -> EventResponse:
+    """Serialize pipeline events. Keywords are listed by relevance, highest first."""
+    shown = []
+    for event in events:
+        keywords = sorted(event.keywords.values(), key=lambda pair: pair[1], reverse=True)
+        shown.append({
+            "title": event.title,
+            "summary": event.summary,
+            "published_at_range": event.published_at_range,
+            "importance_score": event.importance_score,
+            "keywords": [KeywordShow(label=k.label, path=_keyword_path(k)) for k, _ in keywords],
+            "articles": [
+                ArticleShow(title=a.title, link=a.link, snippet=a.snippet, published_at=a.published_at,
+                            source=a.source)
+                for a in event.articles.values()
+            ],
+        })
+    return EventResponse(events=shown)
 
 class TaskCreated(BaseModel):
     task_id: str
@@ -38,41 +65,13 @@ async def build_events(
     
     get_client().update_current_span(
         metadata={
-            "model_name": settings.AGENT_MODEL if settings.AGENT_MODEL == settings.ARTICLE_EVENT_GROUPING_AGENT_MODEL else settings.ARTICLE_EVENT_GROUPING_AGENT_MODEL,
-            "model_source": settings.AGENT_SOURCE if settings.AGENT_SOURCE == settings.ARTICLE_EVENT_GROUPING_AGENT_SOURCE else settings.ARTICLE_EVENT_GROUPING_AGENT_SOURCE,
+            "model_name": settings.ARTICLE_EVENT_GROUPING_AGENT_MODEL,
+            "model_source": settings.ARTICLE_EVENT_GROUPING_AGENT_SOURCE,
             "temperature": settings.AGENT_TEMPERATURE,            
         }
     )
     
-    response = []
-    for event in events:
-        keywords = sorted(event.keywords.values(), key=lambda k: k[1]) # Sort keywords by importance score
-        keywords_show = []
-        for keyword in keywords:
-            keywords_show.append(KeywordShow(
-                label=keyword[0].label,
-                path=[path.strip() for path in keyword[0].path_str.split(">")]
-            ))
-        
-        response.append({
-            # "event_id": str(event.id),
-            "title": event.title,
-            "summary": event.summary,
-            "published_at_range": event.published_at_range,
-            "importance_score": event.importance_score,
-            "keywords": keywords_show,
-            "articles": [
-                ArticleShow(
-                    title=article.title,
-                    link=article.link,
-                    snippet=article.snippet,
-                    published_at=article.published_at,
-                    source=article.source
-                ) for article in event.articles.values()
-            ]
-        })
-        
-    logger.info(f"Built {len(response)} events.")
-    
-    return EventResponse(events=response)
+    response = build_event_response(events)
+    logger.info(f"Built {len(response.events)} events.")
+    return response
     

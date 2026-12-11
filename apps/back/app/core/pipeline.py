@@ -10,9 +10,22 @@ from ..domain import Article, Event, Keyword
 from ..llm.detect_event import TokenizerWrapper, group_articles_by_event, event_resolution, event_summary
 from ..db.retrieve import get_article_event, get_event_keywords, get_similar_articles
 from ..db.connect_db import connect_to_postgres
+from ..db.update_record import mark_articles_discarded
 from ..packages import collect_article_pipeline, get_logger
 from ..llm.match_keyword import match_keywords_to_event
 from .config import Settings
+
+
+def _known_ids(refs, ref_map: dict, kind: str, logger: Logger) -> list:
+    """Map refs from an LLM answer back to ids, logging and dropping refs the model invented."""
+    ids = []
+    for ref in refs:
+        id_ = ref_map.get(ref)
+        if id_ is None:
+            logger.warning(f"LLM returned unknown {kind} ref {ref!r}; ignoring it.")
+        else:
+            ids.append(id_)
+    return ids
 
 
 def article_event_pipeline(
@@ -130,22 +143,22 @@ def article_event_pipeline(
     )
     
     discarded_article_ids = set()
-    if group_result.get('non_event_articles'):
-        for discarded_article in group_result['non_event_articles']:
-            article_id = article_ref_id_map.get(discarded_article['article_ref'])
-            if article_id:
-                discarded_article_ids.add(article_id)
-                ARTICLES_DICT[article_id].discarded = True
-                ARTICLES_DICT[article_id].discarded_reason = discarded_article.get('reason', 'Unknown')
+    for discarded_article in group_result.get('non_event_articles') or []:
+        for article_id in _known_ids([discarded_article['article_ref']], article_ref_id_map, "article", logger):
+            discarded_article_ids.add(article_id)
+            ARTICLES_DICT[article_id].discarded = True
+            ARTICLES_DICT[article_id].discarded_reason = discarded_article.get('reason', 'Unknown')
+    if discarded_article_ids:
+        with connect_to_postgres() as conn:
+            mark_articles_discarded(conn, [ARTICLES_DICT[i] for i in discarded_article_ids], logger=logger)
 
 
     event_groups = []
     for event_group in group_result['event_groups']:
         group_article_ids = []
         
-        for ref in event_group['article_refs']:
-            article_id = article_ref_id_map.get(ref)
-            if article_id and not ARTICLES_DICT.get(article_id).event_ids and article_id not in discarded_article_ids:
+        for article_id in _known_ids(event_group['article_refs'], article_ref_id_map, "article", logger):
+            if not ARTICLES_DICT[article_id].event_ids and article_id not in discarded_article_ids:
                 # add article_id to group_article_ids only if it has no existing event_ids
                 group_article_ids.append(article_id)
                 
@@ -168,9 +181,10 @@ def article_event_pipeline(
     
     uncertainty_article_ids = set()
     if group_result.get('uncertain_articles'):
-        uncertainty_article_ids.update([article_ref_id_map[article['article_ref']] for article in group_result['uncertain_articles']])
+        uncertainty_article_ids.update(_known_ids(
+            [a['article_ref'] for a in group_result['uncertain_articles']], article_ref_id_map, "article", logger))
                 
-    logger.info(f"Event grouping completed. {len(event_groups)} event groups, {len(group_result.get('discarded_articles',[]))} non-event articles, {len(uncertainty_article_ids)} uncertain articles.")
+    logger.info(f"Event grouping completed. {len(event_groups)} event groups, {len(discarded_article_ids)} non-event articles, {len(uncertainty_article_ids)} uncertain articles.")
     
     updated_event_ids = set()
     new_event_ids = set()
@@ -199,6 +213,7 @@ def article_event_pipeline(
             grouped_article_ids=grouped_artilce_ids,
             similar_article_event_ids=similar_event_ids,
             same_batch_event_ids=same_batch_event_ids,
+            group_ref=event_group['group_ref'],
             articles_dict=ARTICLES_DICT,
             events_dict=EVENTS_DICT,
             agent_model_name=settings.EVENT_RESOLUTION_AGENT_MODEL,
@@ -222,20 +237,27 @@ def article_event_pipeline(
             for match in resolution_result["match_candidate"]:
                 event_ref = match["event_ref"]
                 event_id = event_ref_id_map.get(event_ref)
-                if event_id:
+                if event_id is None:
+                    logger.warning(f"LLM returned unknown event ref {event_ref!r}; ignoring the match.")
+                    continue
+                article_ids = _known_ids(match["article_refs"], article_ref_id_map, "article", logger)
+                if article_ids:
                     updated_event_ids.add(event_id)
-                    EVENTS_DICT[event_id].new_article_ids.update([article_ref_id_map[ref] for ref in match["article_refs"]])
+                    EVENTS_DICT[event_id].new_article_ids.update(article_ids)
                     
         # update events_dict with new article_ids from create_new
         if resolution_result["create_new"]:
             for new_event in resolution_result["create_new"]:
+                article_ids = _known_ids(new_event["article_refs"], article_ref_id_map, "article", logger)
+                if not article_ids:
+                    continue
                 new_event_id = f"new_event_{len(new_event_ids) + 1}"
                 new_event_ids.add(new_event_id)
                 
                 EVENTS_DICT[new_event_id] = Event(**{
                     "title": new_event["event_title"],
-                    "article_ids": set([article_ref_id_map[ref] for ref in new_event["article_refs"]]),
-                    "new_article_ids": set( [article_ref_id_map[ref] for ref in new_event["article_refs"]] ),
+                    "article_ids": set(article_ids),
+                    "new_article_ids": set(article_ids),
                     "ref_id": new_event_id
                 })
                 
@@ -246,7 +268,8 @@ def article_event_pipeline(
         
         # update uncertainty_article_ids with new uncertain articles
         if resolution_result["uncertain_articles"]:
-            uncertainty_article_ids.update([article_ref_id_map[article["article_ref"]] for article in resolution_result["uncertain_articles"]])
+            uncertainty_article_ids.update(_known_ids(
+                [a["article_ref"] for a in resolution_result["uncertain_articles"]], article_ref_id_map, "article", logger))
             
     # resolve uncertainty articles, if any
     # if uncertainty_article_ids:

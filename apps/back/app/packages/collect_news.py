@@ -56,6 +56,17 @@ def convert_relative_date(delta_t: str, logger: Optional[Logger] =None):
     return published_at
 
 
+def parse_page_age(page_age: Optional[str]) -> Optional[datetime]:
+    """Brave's page_age is an absolute ISO timestamp (UTC when it has no offset)."""
+    if not page_age:
+        return None
+    try:
+        parsed = datetime.fromisoformat(page_age)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
 def brave_search_result_interpretation(response: dict, logger: Optional[Logger] = None) -> list[Article]:
     articles = []
     results = response.get("results", [])
@@ -67,7 +78,9 @@ def brave_search_result_interpretation(response: dict, logger: Optional[Logger] 
         return articles
     
     for result in results:
-        published_at = convert_relative_date(result.get("age"), logger) if result.get("age") is not None else None
+        published_at = parse_page_age(result.get("page_age"))
+        if published_at is None and result.get("age") is not None:
+            published_at = convert_relative_date(result.get("age"), logger)
         
         snippets = [result.get("description", "")]
         snippets.extend(result.get("extra_snippets", []))
@@ -256,6 +269,7 @@ def collect_article_pipeline(
     
     article_dicts = {}
     to_embedding_articles = []
+    to_update_articles = []
     
     logger.info(f"Starting to fetch content for {len(article_list)} articles.")
     with connect_to_postgres() as conn:
@@ -265,47 +279,47 @@ def collect_article_pipeline(
                 raise Exception(f"Failed to insert or retrieve article record for {article.link}")
             
             article.id = returned_article.id  # Update the article model with the ID from the database
-            
-            if (inserted 
-                or returned_article.content is None 
-                or returned_article.content_status != "completed"
-                or (
-                    returned_article.published_at and article.published_at 
-                    and returned_article.published_at < article.published_at
-                    )
-                ):
-                
+            changed = False
+
+            if inserted or returned_article.content_status != "completed" or not returned_article.content:
                 content, success = fetch_article_content(article.link, scraper, logger)
+                changed = True
                 if success:
-                    if returned_article.content is None or returned_article.content != content:
-                        article.content = content
-                        article.content_status = "completed"
-                        article.content_error = None
-                        article.embedded = False  # Reset embedding to False to indicate that it needs to be re-embedded
+                    article.content = content
+                    article.content_status = "completed"
+                    article.content_error = None
+                    article.embedded = returned_article.embedded and returned_article.content == content
                 else:
-                    article.content = returned_article.content  # Keep the existing content if fetching failed (None or outdated content)
+                    article.content = returned_article.content  # keep whatever was stored before
                     article.content_status = "failed"
                     article.content_error = content
-                    article.embedded = returned_article.embedded  # Keep the existing embedding status
-            
+                    article.embedded = returned_article.embedded
+            else:
+                # Already fetched on an earlier run: reuse the stored text instead of fetching again.
+                article.content = returned_article.content
+                article.content_status = returned_article.content_status
+                article.content_error = returned_article.content_error
+                article.embedded = returned_article.embedded
+                article.published_at = returned_article.published_at or article.published_at
+
             # if article is discarded, skip embedding and updating
             if returned_article.discarded:
                 continue
-            
+
             # save to article_dicts for later use
             article_dicts[article.id] = article
-            
-            # check if the article needs to be embedded
+
             if article.content and article.embedded is False:
                 to_embedding_articles.append(article.id)
-        
+            elif changed:
+                to_update_articles.append(article.id)
+
         # embed the articles that need embedding
         article_dicts = embedding_articles(article_dicts, to_embedding_articles, embedding_model = embedding_model)
-        
-        # update the articles in the database with the new content and embedding status
-        for article_id in to_embedding_articles:
-            article = article_dicts[article_id]
-            _ = update_articles_record(conn, article, logger)
+
+        # write back new content, fetch status and embeddings
+        for article_id in to_embedding_articles + to_update_articles:
+            update_articles_record(conn, article_dicts[article_id], logger)
 
     logger.info(f"Completed article collection pipeline with {len(article_dicts)} articles.")
     return article_dicts

@@ -13,9 +13,9 @@ SerializeDt = Annotated[datetime, PlainSerializer(_to_utc_z, when_used = "json")
 class ArticleShow(BaseModel):
     title: str = Field(..., description="The title of the article")
     link: str = Field(..., description="The link to the article")
-    snippet: str = Field(..., description="A snippet of the article")
-    published_at: SerializeDt = Field(..., description="The publication timestamp of the article")
-    source: str = Field(..., description="The source of the article")
+    snippet: str | None = Field(None, description="A snippet of the article")
+    published_at: SerializeDt | None = Field(None, description="The publication timestamp of the article")
+    source: str | None = Field(None, description="The source of the article")
 
 class KeywordShow(BaseModel):
     label: str = Field(..., description="The label of the keyword")

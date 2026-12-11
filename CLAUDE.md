@@ -64,8 +64,8 @@ Every build calls paid search and LLM APIs and writes to the DB. Don't repeat ru
 - All settings live in `app/core/config.py` (pydantic-settings). They load from `apps/back/.env` (`app/core/paths.py:ENV_PATH`), not from the repo root.
 - Every pipeline step has an agent and a judger: `ARTICLE_EVENT_GROUPING`, `EVENT_RESOLUTION`, `EVENT_SUMMARY`, `EVENT_KEYWORD_MATCHING`. Each one's `<STEP>_<AGENT|JUDGER>_SOURCE/MODEL` falls back to the global `AGENT_*` or `JUDGER_*` (`_apply_config_fallbacks`).
 - Supported sources are `ollama`, `deepseek`, and `openai` (`app/packages/get_llm_client.py`). API keys are resolved per source by `Settings._get_api_key`. To add a provider, change both places.
-- `SEARCH_API` is `brave` or `serper` and takes the matching `*_API_KEY`.
-- Langfuse keys are needed for tracing. Startup fails if the chat agent's key resolves to `None`.
+- `SEARCH_API` must be `brave` (the only implemented search; `serper` is rejected at load) with `BRAVE_SEARCH_API_KEY`.
+- Startup fails if any key the configured search or step sources need is unset (`Settings.missing_required_keys`). Langfuse keys are needed for tracing.
 
 ## Architecture
 
@@ -76,7 +76,7 @@ Every build calls paid search and LLM APIs and writes to the DB. Don't repeat ru
 2. Look up DB context. For each article, find existing linked events (`db/retrieve.get_article_event`) and pgvector-similar articles (`get_similar_articles`).
 3. `llm/detect_event.group_articles_by_event`: an LLM groups the new articles into candidate events and marks non-event or uncertain articles.
 4. `event_resolution` (per group): an LLM decides whether to attach the group to an existing event (a similar-article event or one from the same batch) or create a new one.
-5. `event_summary` (per new or updated event): an LLM writes the summary and importance score, then the event and its relationships are written to the DB here.
+5. `event_summary` (per new or updated event): an LLM writes the summary and importance score from the JSON its prompt documents (`event` with the current summary + `articles`, oldest first, split into batches by `get_contents`; each batch sees the previous batch's summary). Then the event and its relationships are written to the DB here. An event with no article text at all is not stored.
 6. `llm/match_keyword.match_keywords_to_event`: an LLM picks IPTC keywords from embedding-similar candidates.
 
 **Ref-ID indirection** (see hard constraints in `.agent/context.md`): the pipeline assigns short refs (`A_1`, `E_1`, `new_event_N`) and maps them back through `article_ref_id_map` and `event_ref_id_map`. All state is kept in in-memory dicts (`ARTICLES_DICT`, `EVENTS_DICT`, `KEYWORDS_DICT`) of domain objects from `app/domain/entities.py`. When you change agent output schemas, keep the ref fields consistent.
@@ -97,6 +97,6 @@ Output schemas are pydantic models in `app/llm/outputs/`.
 - An output schema in `app/llm/outputs/`.
 - The step function following the agent call pattern above, passing `judger_name="<step>_judger"` to the background `score_agent_output` task, and wiring it into `article_event_pipeline`.
 
-**Database:** the schema is in `apps/back/sql/init.sql` and uses the pgvector and ltree extensions. Keywords are an IPTC topic tree stored as an ltree `path`. Connections are made with `db/connect_db.connect_to_postgres()` (plain psycopg; it returns `None` on failure). The insert, update and retrieve helpers in `app/db/` take a cursor.
+**Database:** the schema is in `apps/back/sql/init.sql` and uses the pgvector and ltree extensions. Keywords are an IPTC topic tree stored as an ltree `path`. Schema changes go in `sql/migrations/` (see Commands). Connections are made with `db/connect_db.connect_to_postgres()` (plain psycopg; raises on failure). The insert, update and retrieve helpers in `app/db/` take a cursor or connection and raise on DB errors; insert helpers are upserts (`ON CONFLICT`) wrapped in `connection.transaction()`, which is a savepoint inside the caller's transaction, so one failed write does not abort the rest.
 
 **Logging:** `packages/logger.get_logger(name)` writes to the console and to `apps/back/logs/<name>.log`.
