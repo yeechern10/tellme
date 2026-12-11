@@ -62,6 +62,10 @@ def match_keywords_to_event(
     related_keyword_ids = related_keyword_ids or []
     keyword_ids = set(related_keyword_ids) | set(similar_keyword_ids or [])
     
+    if not keyword_ids:
+        logger.warning(f"Event {event_ref} has no keyword candidates; skipping keyword matching.")
+        return None
+
     keyword_refs: RefMap[UUID] = RefMap("K")  # refs for this prompt only
     for keyword_id in keyword_ids:
         keyword_refs.add(keyword_id)

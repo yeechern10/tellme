@@ -188,6 +188,7 @@ def event_summary(
             step,
             to_json({"event": event_input(), "articles": content_batch}),
             score_ref=f"{event_ref}-{batch_index}",
+            judge=batch_index == len(contents),  # judged once per event: the final summary, which covers every batch
             background_tasks=background_tasks,
             logger=logger,
         )

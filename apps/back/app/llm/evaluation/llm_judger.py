@@ -10,8 +10,29 @@ from langfuse import get_client
 from ..invoke import invoke_with_retries
 from ..prompts import get_prompt
 from ...packages import get_llm_client
+from ..tokenizer import get_model_context_window_size
 
 T = TypeVar("T", bound=BaseModel)
+
+JUDGER_OUTPUT_RESERVE_TOKENS = 512  # the judger answers with one number, plus framing
+
+
+def _estimate_tokens(text: str) -> int:
+    return len(text) // 3 + 1  # overestimates for English; no tokenizer is loaded for judger models
+
+
+def fit_agent_input(agent_input: str, agent_output: str, prompt: str, context_tokens: int) -> str | None:
+    """`agent_input`, with its middle cut out if the judger's whole message would not fit `context_tokens`.
+    The output is never cut. Returns None when even the prompt and the output alone do not fit."""
+    room = context_tokens - _estimate_tokens(prompt) - _estimate_tokens(agent_output) - JUDGER_OUTPUT_RESERVE_TOKENS
+    if room <= 200:
+        return None
+    if _estimate_tokens(agent_input) <= room:
+        return agent_input
+    keep = (room - 50) * 3  # characters, leaving room for the marker
+    omitted = len(agent_input) - keep
+    return (agent_input[: keep // 2] + f"\n...[{omitted} characters of the agent input omitted to fit the judger's "
+            f"context]...\n" + agent_input[-(keep - keep // 2):])
 
 _NUMBER_RE = re.compile(
     r"(?<![\w.])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?(?![\w.])"
@@ -83,6 +104,18 @@ def score_agent_output(
         lambda raw: {"raw": raw, "parsed": None, "parsing_error": None}
     )
     prompt = get_prompt(judger_name, version=judger_prompt_version)
+    context_tokens = get_model_context_window_size(judger_model_name, judger_model_source, logger,
+                                                   num_ctx=judger_num_ctx)
+    fitted = fit_agent_input(agent_input, agent_output, prompt, context_tokens)
+    if fitted is None:
+        if logger:
+            logger.warning(f"{judger_name}: the agent output alone exceeds the judger's {context_tokens}-token "
+                           f"context; not judged (trace {trace_id}).")
+        return
+    if fitted is not agent_input and logger:
+        logger.info(f"{judger_name}: agent input shortened from {len(agent_input)} to {len(fitted)} characters "
+                    f"to fit the judger's context.")
+    agent_input = fitted
     content = f"""
 agent_input:
 {agent_input}

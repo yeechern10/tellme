@@ -127,6 +127,7 @@ def run_agent(
     user_content: str,
     *,
     score_ref: str = "",
+    judge: bool = True,
     background_tasks: Optional[BackgroundTasks] = None,
     logger: Optional[Logger] = None,
 ) -> BaseModel:
@@ -172,7 +173,7 @@ def run_agent(
         metadata={"final_status": "success", "total_attempts": attempts, **step.metadata},
     )
 
-    if background_tasks and step.judger:
+    if judge and background_tasks and step.judger:
         background_tasks.add_task(
             score_agent_output,
             agent_input=user_content,
