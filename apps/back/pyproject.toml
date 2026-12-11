@@ -41,10 +41,12 @@ dev = [
     "pytest>=9.2.0",
     "pytest-mock>=3.17.0",
     "ruff>=0.17.7",
+    "testcontainers[postgres]>=4.15.0",
 ]
 
 [project.scripts]
 init-keywords = "app.db.init_keywords_table:main"
+migrate = "app.db.migrate:main"
 tellme = "app.main:main"
 test-event-api = "tests.smoke_event_api:main"
 
