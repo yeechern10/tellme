@@ -80,3 +80,15 @@ Run B1: 2026-12-11, commit `72ebbb0` (after Phases 1–4), same sample, same mod
 | Failure rate | 0 of 3 | 0 of 3 |
 
 B1 summary scores are not strictly comparable with B0 (the summary input changed in Phase 1). B1 summary and keyword stage times are summed over event threads.
+
+Run B2: 2026-12-11, commit `a2306b5` (after Phase 6), same sample and settings, 3 runs. Result file: `apps/back/baselines/results/20261211T135555Z-daily-2026-12-11.json`. Grouping marked 10–15 of the 44 articles uncertain in each run; before Phase 6 they were dropped, now the `uncertain_resolution` step placed all but 1 (in total over 3 runs).
+
+| Metric | B1 | B2 |
+|---|---|---|
+| Latency, replayed sample (wall) | 97 s | 123 s (120–128) |
+| Events per run | 3.0 | 12.0 (11–13) |
+| Judger means: grouping / resolution / summary / keywords / uncertain | 0.933 / 0.902 / 0.90 / 0.852 / – | 0.92 / 0.914 / 0.904 / 0.849 / 0.892 |
+| Attempts per agent call | 1.0 | 1.0 |
+| Tokens per run (in / out), summary / keywords / uncertain | 21,268 / 1,261; 3,646 / 717; – | 37,621 / 4,284; 14,033 / 2,717; 8,782 / 1,020 |
+
+More events mean more summary and keyword calls, which is most of the added latency and tokens. B2 ran before the fix in the next commit (each uncertain call now also sees the events the previous call created); in B2 the second call of a run could create duplicates, e.g. three events for one Nvidia 10-Q filing.

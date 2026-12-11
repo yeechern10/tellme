@@ -28,7 +28,7 @@ from ..llm.refs import RefMap
 from ..llm.resolution import event_resolution
 from ..llm.summary import event_summary
 from ..llm.tokenizer import TokenizerWrapper
-from ..llm.uncertain import resolve_uncertain_articles
+from ..llm.uncertain import ARTICLES_PER_CALL, resolve_uncertain_articles
 from ..packages import collect_article_pipeline, get_logger
 from .config import Settings
 
@@ -206,33 +206,37 @@ def resolve_uncertain(state: PipelineState, steps: PipelineSteps, enabled: bool,
         logger.info(f"{len(pending)} uncertain articles left out (UNCERTAIN_RESOLUTION_ENABLED is off).")
         return
 
-    candidates = set(state.same_batch_event_ids)
+    similar_event_ids = set()
     for article_id in pending:
         for similar_id in state.articles[article_id].similar_article_ids:
             if similar_id in state.articles:
-                candidates.update(state.articles[similar_id].event_ids)
-    candidates = sorted(candidates, key=str)
+                similar_event_ids.update(state.articles[similar_id].event_ids)
 
     article_refs, event_refs = state.article_refs, state.event_refs
     still, discarded = 0, []
-    for result in resolve_uncertain_articles(pending, candidates, state.articles, state.events, article_refs,
-                                             event_refs, steps.uncertain, background_tasks, logger):
+    for index, start in enumerate(range(0, len(pending), ARTICLES_PER_CALL), start=1):
+        batch = pending[start:start + ARTICLES_PER_CALL]
+        # Rebuilt per call: events created by the previous call are candidates for this one.
+        candidates = sorted(state.same_batch_event_ids | similar_event_ids, key=str)
+        result = resolve_uncertain_articles(batch, candidates, state.articles, state.events, article_refs,
+                                            event_refs, steps.uncertain, score_ref=f"U{index}",
+                                            background_tasks=background_tasks, logger=logger)
         for match in result["match_candidate"]:
             event_id = event_refs.id(match["event_ref"])
-            if event_id is None or event_id not in candidates:
+            if event_id is None or event_id not in candidates:  # only events offered in this call
                 logger.warning(f"LLM returned unknown event ref {match['event_ref']!r}; ignoring the match.")
                 continue
-            article_ids = [i for i in article_refs.ids(match["article_refs"], logger, "article") if i in pending]
+            article_ids = [i for i in article_refs.ids(match["article_refs"], logger, "article") if i in batch]
             if article_ids:
                 state.updated_event_ids.add(event_id)
                 state.events[event_id].new_article_ids.update(article_ids)
         for new_event in result["create_new"]:
-            article_ids = [i for i in article_refs.ids(new_event["article_refs"], logger, "article") if i in pending]
+            article_ids = [i for i in article_refs.ids(new_event["article_refs"], logger, "article") if i in batch]
             if article_ids:
                 _new_event(state, new_event["event_title"], article_ids)
         for verdict in result["non_event_articles"]:
             for article_id in article_refs.ids([verdict["article_ref"]], logger, "article"):
-                if article_id in pending:
+                if article_id in batch:
                     article = state.articles[article_id]
                     article.discarded, article.discarded_reason = True, verdict["reason"]
                     state.discarded_ids.add(article_id)

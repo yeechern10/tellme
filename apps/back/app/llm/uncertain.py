@@ -50,18 +50,16 @@ def resolve_uncertain_articles(
     article_refs: RefMap[UUID],
     event_refs: RefMap[UUID | str],
     step: AgentStep,
+    score_ref: str = "",
     background_tasks: Optional[BackgroundTasks] = None,
     logger: Optional[Logger] = None,
-) -> list[dict]:
-    """One result (`UncertainResolutionAgentResult` as a dict) per call."""
+) -> dict:
+    """One call for up to ARTICLES_PER_CALL articles. Returns `UncertainResolutionAgentResult` as a dict.
+    The caller batches, so each call can offer the events created by the calls before it."""
     events = [_event(event_refs.ref(i), events_dict[i], articles_dict) for i in candidate_event_ids]
-    results = []
-    for index, start in enumerate(range(0, len(article_ids), ARTICLES_PER_CALL), start=1):
-        batch = article_ids[start:start + ARTICLES_PER_CALL]
-        content = {"articles": [_article(article_refs.ref(i), articles_dict[i]) for i in batch],
-                   "candidate_events": events}
-        if logger:
-            logger.info(f"Resolving {len(batch)} uncertain articles against {len(events)} events.")
-        results.append(run_agent(step, to_json(content), score_ref=f"U{index}", background_tasks=background_tasks,
-                                 logger=logger).model_dump())
-    return results
+    content = {"articles": [_article(article_refs.ref(i), articles_dict[i]) for i in article_ids],
+               "candidate_events": events}
+    if logger:
+        logger.info(f"Resolving {len(article_ids)} uncertain articles against {len(events)} events.")
+    return run_agent(step, to_json(content), score_ref=score_ref, background_tasks=background_tasks,
+                     logger=logger).model_dump()

@@ -75,3 +75,21 @@ def test_uncertain_resolution_can_be_turned_off(app_db, keywords, settings, fake
     events = by_title(run(settings, web, [FLOOD_1, FLOOD_2, VAGUE]))
     assert llm.calls_for(UncertainResolutionAgentResult) == []
     assert "https://news.test/vague" not in {a.link for a in events["Flood event"].articles.values()}
+
+
+VAGUE_2 = SearchResult("A town counts the cost", "https://news.test/vague-2",
+                       "Riverside counts the cost after the flood receded.", at(10, 13))
+
+
+def test_later_uncertain_calls_can_join_events_earlier_calls_created(app_db, keywords, settings, fakes, monkeypatch):
+    from app.core import pipeline
+
+    monkeypatch.setattr(pipeline, "ARTICLES_PER_CALL", 1)  # one article per call
+    web, llm = fakes
+    make_uncertain(llm, VAGUE.title, VAGUE_2.title)
+    events = run(settings, web, [VAGUE, VAGUE_2])
+
+    first, second = [json.loads(c.user_text) for c in llm.calls_for(UncertainResolutionAgentResult)]
+    assert first["candidate_events"] == []
+    assert [e["event_ref"] for e in second["candidate_events"]] == ["new_event_1"]
+    assert len(events) == 1 and len(events[0].article_ids) == 2  # one flood event, not two
