@@ -61,8 +61,7 @@ def test_run_once_collects_metrics(app_db, monkeypatch):
     from app.core.config import Settings
 
     llm = FakeLLM()
-    monkeypatch.setattr("app.llm.detect_event.get_llm_client", llm.client)
-    monkeypatch.setattr("app.llm.match_keyword.get_llm_client", llm.client)
+    monkeypatch.setattr("app.llm.agent_runner.get_llm_client", llm.client)
     monkeypatch.setattr(
         "app.llm.evaluation.llm_judger.get_llm_client", lambda **_: FakeListChatModel(responses=["0.75"])
     )

@@ -53,16 +53,17 @@ def score_agent_output(
     trace_id: str,
     observation_id: str,
     judger_name: str,
-    model_name: str,
-    model_source: str,
     judger_model_name: str,
     judger_model_source: str,
     judger_prompt_version: str,
     judger_temperature: float,
     max_retries: int,
     api_key: str,
+    score_ref: str = "",
     logger=None,
 ):
+    """Judge one agent call and post its `overall_score` to Langfuse. Runs as a background task; failures are
+    logged, never raised. `score_ref` (the agent call's group/event ref) keeps score ids unique per call."""
     llm_client = get_llm_client(
         model_source=judger_model_source,
         model_name=judger_model_name,
@@ -102,10 +103,11 @@ agent_output:
             name="overall_score",
             value=round(score, 2),
             data_type="NUMERIC",
-            score_id=f"{trace_id}-{judger_name}.overall_score",
+            score_id=f"{trace_id}-{judger_name}{'-' + score_ref if score_ref else ''}.overall_score",
             metadata={
-                "judger_model_name": model_name,
-                "judger_model_source": model_source,
+                "judger_name": judger_name,
+                "judger_model_name": judger_model_name,
+                "judger_model_source": judger_model_source,
                 "judger_prompt_version": judger_prompt_version,
                 "model_name": agent_model_name,
                 "model_source": agent_model_source,

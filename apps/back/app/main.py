@@ -9,7 +9,7 @@ from .api.v1 import api_router
 from langfuse import get_client
 
 from .packages.observability import init_langfuse
-from .llm.detect_event import TokenizerWrapper
+from .llm.tokenizer import TokenizerWrapper
 
 logger = get_logger(__name__)
 

@@ -10,7 +10,8 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.domain import Article, Event, Keyword
-from app.llm.detect_event import TokenizerWrapper, get_contents
+from app.llm.summary import get_contents
+from app.llm.tokenizer import TokenizerWrapper
 from app.packages.collect_news import brave_search_result_interpretation
 from tests.pipeline.fakes import FakeTokenizer
 

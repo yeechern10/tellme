@@ -43,14 +43,12 @@ def fakes(monkeypatch):
     web, llm = FakeWeb(), FakeLLM()
     monkeypatch.setattr("app.packages.collect_news.brave_search_articles", web.search)
     monkeypatch.setattr("app.packages.collect_news.fetch_article_content", web.fetch)
-    monkeypatch.setattr("app.llm.detect_event.get_llm_client", llm.client)
-    monkeypatch.setattr("app.llm.match_keyword.get_llm_client", llm.client)
+    monkeypatch.setattr("app.llm.agent_runner.get_llm_client", llm.client)
     return web, llm
 
 
 @pytest.fixture
 def langfuse(monkeypatch) -> FakeLangfuse:
     recorder = FakeLangfuse()
-    monkeypatch.setattr("app.llm.detect_event.get_client", recorder)
-    monkeypatch.setattr("app.llm.match_keyword.get_client", recorder)
+    monkeypatch.setattr("app.llm.agent_runner.get_client", recorder)
     return recorder

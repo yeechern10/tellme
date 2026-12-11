@@ -56,10 +56,10 @@ def test_existing_summary_is_sent_as_current_summary(app_db, keywords, settings,
 
 
 def test_summary_is_carried_across_batches(app_db, keywords, settings, fakes, monkeypatch):
-    from app.llm import detect_event
+    from app.llm import summary
 
-    real = detect_event.get_contents
-    monkeypatch.setattr(detect_event, "get_contents",
+    real = summary.get_contents
+    monkeypatch.setattr(summary, "get_contents",
                         lambda **kw: [[item] for batch in real(**kw) for item in batch])  # one article per call
     web, llm = fakes
     llm.overrides[EventSummaryAgentResult] = lambda a: {**a, "summary": f"summary #{len(llm.calls)}"}
@@ -140,8 +140,14 @@ def test_invented_refs_are_skipped(app_db, keywords, settings, fakes):
 
 
 def test_attempt_scores_have_one_id_per_agent_call(app_db, keywords, settings, fakes, langfuse):
+    from fastapi import BackgroundTasks
+
     web, _ = fakes
-    run(settings, web, [FLOOD_1, FLOOD_2, ELECTION])
+    tasks = BackgroundTasks()
+    run(settings, web, [FLOOD_1, FLOOD_2, ELECTION], tasks)
+
+    judged = [(t.kwargs["judger_name"], t.kwargs["score_ref"]) for t in tasks.tasks]
+    assert len(set(judged)) == len(judged) == 7  # judger score ids are unique per call too
 
     ids = [s["score_id"] for s in langfuse.scores if s["name"] == "total_attempts"]
     assert len(ids) == 7  # 1 grouping + 2 resolution + 2 summary + 2 keyword calls

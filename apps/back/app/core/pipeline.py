@@ -7,7 +7,11 @@ from uuid import UUID
 from psycopg.rows import dict_row
 
 from ..domain import Article, Event, Keyword
-from ..llm.detect_event import TokenizerWrapper, group_articles_by_event, event_resolution, event_summary
+from ..llm.agent_runner import PipelineSteps
+from ..llm.grouping import group_articles_by_event
+from ..llm.resolution import event_resolution
+from ..llm.summary import event_summary
+from ..llm.tokenizer import TokenizerWrapper
 from ..db.retrieve import get_article_event, get_event_keywords, get_similar_articles
 from ..db.connect_db import connect_to_postgres
 from ..db.update_record import mark_articles_discarded
@@ -46,6 +50,8 @@ def article_event_pipeline(
     KEYWORDS_DICT : dict[UUID, Keyword] = {}
     logger.info("Pipeline started.")
     
+    steps = PipelineSteps.from_settings(settings)
+
     if not tokenizer:
         tokenizer = TokenizerWrapper(settings.EVENT_SUMMARY_AGENT_MODEL, settings.EVENT_SUMMARY_AGENT_SOURCE, logger)
     
@@ -126,19 +132,8 @@ def article_event_pipeline(
     group_result = group_articles_by_event(
         to_process_article_ids,
         articles_dict=ARTICLES_DICT,
-        agent_model_name=settings.ARTICLE_EVENT_GROUPING_AGENT_MODEL,
-        agent_model_source=settings.ARTICLE_EVENT_GROUPING_AGENT_SOURCE,
-        agent_api_key=settings.article_event_grouping_api_key.get_secret_value(),
-        agent_prompt_version=settings.ARTICLE_EVENT_GROUPING_AGENT_PROMPT_VERSION,
-        agent_temperature=settings.AGENT_TEMPERATURE,
-        agent_max_retries=settings.AGENT_MAX_RETRIES,
+        step=steps.grouping,
         background_tasks=background_tasks,
-        judger_model_name=settings.ARTICLE_EVENT_GROUPING_JUDGER_MODEL,
-        judger_model_source=settings.ARTICLE_EVENT_GROUPING_JUDGER_SOURCE,
-        judger_api_key=settings.article_event_grouping_judger_api_key.get_secret_value(),
-        judger_prompt_version=settings.ARTICLE_EVENT_GROUPING_JUDGER_PROMPT_VERSION,
-        judger_max_retries=settings.JUDGER_MAX_RETRIES,
-        judger_temperature=settings.JUDGER_TEMPERATURE,
         logger=logger
     )
     
@@ -216,19 +211,8 @@ def article_event_pipeline(
             group_ref=event_group['group_ref'],
             articles_dict=ARTICLES_DICT,
             events_dict=EVENTS_DICT,
-            agent_model_name=settings.EVENT_RESOLUTION_AGENT_MODEL,
-            agent_model_source=settings.EVENT_RESOLUTION_AGENT_SOURCE,
-            agent_api_key=settings.event_resolution_api_key.get_secret_value(),
-            agent_prompt_version=settings.EVENT_RESOLUTION_AGENT_PROMPT_VERSION,
-            agent_max_retries=settings.AGENT_MAX_RETRIES,
-            agent_temperature=settings.AGENT_TEMPERATURE,
+            step=steps.resolution,
             background_tasks=background_tasks,
-            judger_model_name=settings.EVENT_RESOLUTION_JUDGER_MODEL,
-            judger_model_source=settings.EVENT_RESOLUTION_JUDGER_SOURCE,
-            judger_api_key=settings.event_resolution_judger_api_key.get_secret_value(),
-            judger_prompt_version=settings.EVENT_RESOLUTION_JUDGER_PROMPT_VERSION,
-            judger_max_retries=settings.JUDGER_MAX_RETRIES,
-            judger_temperature=settings.JUDGER_TEMPERATURE,
             logger=logger
         )
         
@@ -285,21 +269,9 @@ def article_event_pipeline(
             event_id=event_id,
             event_dict=EVENTS_DICT,
             articles_dict=ARTICLES_DICT,
-            agent_model_name=settings.EVENT_SUMMARY_AGENT_MODEL,
-            agent_model_source=settings.EVENT_SUMMARY_AGENT_SOURCE,
-            agent_api_key=settings.event_summary_api_key.get_secret_value(),
-            agent_prompt_version=settings.EVENT_SUMMARY_AGENT_PROMPT_VERSION,
-            max_output_tokens=settings.EVENT_SUMMARY_MAX_OUTPUT_TOKENS,
-            agent_max_retries=settings.AGENT_MAX_RETRIES,
-            agent_temperature=settings.AGENT_TEMPERATURE,
+            step=steps.summary,
             background_tasks=background_tasks,
             tokenizer=tokenizer,
-            judger_model_name=settings.EVENT_SUMMARY_JUDGER_MODEL,
-            judger_model_source=settings.EVENT_SUMMARY_JUDGER_SOURCE,
-            judger_api_key=settings.event_summary_judger_api_key.get_secret_value(),
-            judger_prompt_version=settings.EVENT_SUMMARY_JUDGER_PROMPT_VERSION,
-            judger_max_retries=settings.JUDGER_MAX_RETRIES,
-            judger_temperature=settings.JUDGER_TEMPERATURE,
             embedding_model=embedding_model,
             logger=logger
         )
@@ -313,19 +285,8 @@ def article_event_pipeline(
             event_id=event_id,
             event_dict=EVENTS_DICT,
             keywords_dict=KEYWORDS_DICT,
-            agent_model_name=settings.EVENT_KEYWORD_MATCHING_AGENT_MODEL,
-            agent_model_source=settings.EVENT_KEYWORD_MATCHING_AGENT_SOURCE,
-            agent_api_key=settings.event_keyword_matching_api_key.get_secret_value(),
-            agent_prompt_version=settings.EVENT_KEYWORD_MATCHING_AGENT_PROMPT_VERSION,
-            agent_max_retries=settings.AGENT_MAX_RETRIES,
-            agent_temperature=settings.AGENT_TEMPERATURE,
+            step=steps.keywords,
             background_tasks=background_tasks,
-            judger_model_name=settings.EVENT_KEYWORD_MATCHING_JUDGER_MODEL,
-            judger_model_source=settings.EVENT_KEYWORD_MATCHING_JUDGER_SOURCE,
-            judger_api_key=settings.event_keyword_matching_judger_api_key.get_secret_value(),
-            judger_prompt_version=settings.EVENT_KEYWORD_MATCHING_JUDGER_PROMPT_VERSION,
-            judger_max_retries=settings.JUDGER_MAX_RETRIES,
-            judger_temperature=settings.JUDGER_TEMPERATURE,
             logger=logger
         )
     logger.info("Keyword matching to events completed.")

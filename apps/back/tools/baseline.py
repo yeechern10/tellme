@@ -224,7 +224,7 @@ def run_judgers(tasks, metrics: RunMetrics) -> None:
             return getattr(real, name)
 
         def create_score(self, **kwargs):
-            judger = kwargs.get("score_id", "").split("-", 1)[-1].removesuffix(".overall_score")
+            judger = kwargs["metadata"]["judger_name"]
             metrics.judger_scores[judger].append(float(kwargs["value"]))
             return real.create_score(**kwargs)
 
@@ -240,7 +240,7 @@ def run_once(sample: dict, settings, embedding_model, tokenizer, logger) -> RunM
     from fastapi import BackgroundTasks
 
     from app.core import pipeline
-    from app.llm import detect_event, match_keyword
+    from app.llm import agent_runner
     from app.packages import collect_news
 
     metrics = RunMetrics()
@@ -252,11 +252,10 @@ def run_once(sample: dict, settings, embedding_model, tokenizer, logger) -> RunM
         patch(mock.patch.object(collect_news, "fetch_article_content", web.fetch))
         for name in STAGES:
             patch(mock.patch.object(pipeline, name, _timed(getattr(pipeline, name), metrics, name)))
-        for module in (detect_event, match_keyword):
-            patch(mock.patch.object(module, "get_structured_output_client",
-                                    _recording_structured_client(module.get_structured_output_client, metrics)))
-            patch(mock.patch.object(module, "invoke_with_retries",
-                                    _recording_invoke(module.invoke_with_retries, metrics, _step_of_parse_fn)))
+        patch(mock.patch.object(agent_runner, "get_structured_output_client",
+                                _recording_structured_client(agent_runner.get_structured_output_client, metrics)))
+        patch(mock.patch.object(agent_runner, "invoke_with_retries",
+                                _recording_invoke(agent_runner.invoke_with_retries, metrics, _step_of_parse_fn)))
         start = time.perf_counter()
         try:
             events = pipeline.article_event_pipeline(
@@ -418,7 +417,7 @@ def run_baseline(sample_name: str, runs: int) -> Path:
     from langfuse import get_client
 
     from app.core import config
-    from app.llm.detect_event import TokenizerWrapper
+    from app.llm.tokenizer import TokenizerWrapper
     from app.packages import get_logger
     from app.packages.observability import init_langfuse
 
