@@ -31,7 +31,7 @@ def article_event_pipeline(
     ARTICLES_DICT : dict[UUID, Article] = {}
     EVENTS_DICT : dict[UUID, Event] = {}
     KEYWORDS_DICT : dict[UUID, Keyword] = {}
-    print(f'pipeline started')
+    print('pipeline started')
     
     if not tokenizer:
         tokenizer = TokenizerWrapper(settings.EVENT_SUMMARY_AGENT_MODEL, settings.EVENT_SUMMARY_AGENT_SOURCE, logger)
@@ -64,7 +64,7 @@ def article_event_pipeline(
     existed_event_ids = set()
     same_batch_event_ids = set()
     
-    logger.info(f"Collecting similar articles and related events from db.")
+    logger.info("Collecting similar articles and related events from db.")
     with connect_to_postgres() as conn:
         cursor = conn.cursor( row_factory=dict_row )
         for article_id in to_process_article_ids:

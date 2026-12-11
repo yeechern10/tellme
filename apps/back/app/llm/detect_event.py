@@ -1,13 +1,9 @@
 from datetime import datetime, date
 import json
 from langchain_huggingface import HuggingFaceEmbeddings
-import openai
-import sqlite3
 from langchain_core.messages import SystemMessage, HumanMessage
-import os
 from logging import Logger
 from uuid import UUID
-import re
 from transformers import AutoTokenizer
 from psycopg.rows import dict_row
 from langfuse import observe
@@ -20,10 +16,9 @@ from ..db.update_record import update_event_summary
 from ..db.connect_db import connect_to_postgres
 from ..db.insert_record import insert_events_record, insert_event_article_relationships
 from ..domain import Article, Event
-from ..packages import get_logger, raw_message_json
 from .prompts import get_prompt
 from .embedding import embedding_event
-from .outputs import EventGroupingAgentResult, EventResolutionAgentResult, EventSummaryAgentResult, EventGroupingJudgerResult, EventResolutionJudgerResult, EventSummaryJudgerResult, SimpleJudgerResult
+from .outputs import EventGroupingAgentResult, EventResolutionAgentResult, EventSummaryAgentResult, SimpleJudgerResult
 from .invoke import invoke_with_retries
 from ..packages import get_langfuse_client, get_langfuse_callback_for_current_span, get_llm_client, get_structured_output_client
 from .evaluation.llm_judger import score_agent_output

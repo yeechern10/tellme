@@ -1,10 +1,8 @@
-from langchain_openai import OpenAIEmbeddings
 from langchain_huggingface import HuggingFaceEmbeddings
 
-from ..domain import Article, Event, Keyword
+from ..domain import Article, Event
 from uuid import UUID
 
-from ..core.config import settings
 
 def keyword_dicts_to_text(keyword_dicts):
     keywords_texts = []

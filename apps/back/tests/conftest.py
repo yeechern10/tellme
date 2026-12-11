@@ -1,0 +1,7 @@
+import os
+
+# Tests must never send traces to a real Langfuse project, whatever apps/back/.env says.
+os.environ["LANGFUSE_TRACING_ENABLED"] = "false"
+os.environ.setdefault("LANGFUSE_PUBLIC_KEY", "pk-test")
+os.environ.setdefault("LANGFUSE_SECRET_KEY", "sk-test")
+os.environ.setdefault("LANGFUSE_HOST", "http://localhost:1")

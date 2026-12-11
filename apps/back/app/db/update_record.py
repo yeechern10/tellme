@@ -1,14 +1,11 @@
-import json
-from datetime import datetime
 from psycopg import Cursor, Connection
 from psycopg import errors
 from psycopg.rows import dict_row
-import re
 import uuid
-from typing import Literal, Optional
+from typing import Optional
 from logging import Logger
 
-from ..domain import Keyword, Article, Event
+from ..domain import Article, Event
 from .schema import TABLE_NAMES, TABLE_FIELDS
 
 def update_articles_record(conn: Connection, article: Article, logger: Optional[Logger]=None):

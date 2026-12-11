@@ -3,12 +3,8 @@ from langchain_huggingface import HuggingFaceEmbeddings
 import requests
 from datetime import datetime, timezone, timedelta
 import trafilatura
-import pandas as pd
-from psycopg import Cursor
-from psycopg.rows import dict_row
 from typing import Literal, Optional, TypeAlias
 from logging import Logger
-from pydantic import validate_call
 import time
 
 from ..db.update_record import update_articles_record
@@ -176,7 +172,7 @@ def remove_duplicates_missing(article_list: list[Article]):
     new_article_list = []
     
     # check duplicates and missing url 
-    for i, article in enumerate(article_list):
+    for article in article_list:
         link = article.link
         if not link or link in seen_links:
             continue  # Skip articles with missing or duplicate links

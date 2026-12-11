@@ -38,15 +38,18 @@ dependencies = [
 dev = [
     "gradio>=6.30.0",
     "ipykernel>=7.4.0",
+    "pytest>=9.2.0",
+    "pytest-mock>=3.17.0",
+    "ruff>=0.17.7",
 ]
 
 [project.scripts]
 init-keywords = "app.db.init_keywords_table:main"
 tellme = "app.main:main"
-test-event-api = "test.test_event_api:main"
+test-event-api = "tests.smoke_event_api:main"
 
 [tool.setuptools.packages.find]
-include = ["app*", "test*"]
+include = ["app*", "tests*"]
 exclude = ["logs*", "db*"]
 
 [build-system]
@@ -55,3 +58,24 @@ build-backend = "setuptools.build_meta"
 
 [tool.uv]
 package = true
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+extend-exclude = ["*.ipynb"]
+
+[tool.ruff.lint]
+# Start narrow (real bugs + unused code); widen as phases clean the code up.
+select = ["E4", "E7", "E9", "F", "B"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Body"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "characterization: records current behaviour to guard behaviour-preserving refactors; never asserts known bugs as desired",
+    "target: describes corrected behaviour; added failing before the fix it covers",
+    "db: needs a pgvector Postgres (testcontainers / Docker)",
+]

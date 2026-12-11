@@ -23,7 +23,7 @@ async def lifespan(app: FastAPI):
     
     logger.info("All required API keys are set. Initializing Langfuse...")
 
-    langfuse_client = get_langfuse_client()
+    get_langfuse_client()  # registers the global client that get_client() returns
     
     logger.info("Langfuse client initialized. Loading HuggingFace embedding model...")
     

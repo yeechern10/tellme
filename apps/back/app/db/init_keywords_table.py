@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 from psycopg.rows import dict_row
 from langchain_huggingface import HuggingFaceEmbeddings
 
@@ -8,7 +7,6 @@ from ..packages import get_logger
 from ..llm.embedding import embedding_keywords
 from ..db.connect_db import connect_to_postgres
 from ..db.insert_record import insert_keyword_record
-from ..domain import Keyword
 from ..core.paths import KEYWORDS_DATA_PATH
 
 def init_keywords_table():

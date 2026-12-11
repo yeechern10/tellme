@@ -1,8 +1,5 @@
 import psycopg
 from psycopg.rows import dict_row
-from datetime import datetime
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import linear_kernel
 from uuid import UUID
 from typing import Optional
 from logging import Logger
@@ -27,7 +24,6 @@ def retrieve_leaves_keywords_from_db() -> dict[UUID, Keyword]:
             AND leaf.path <> descendant.path
         );''')
         keywords = cursor.fetchall()
-        columns = [d[0] for d in cursor.description]
         keyword_dict = {}
         for row in keywords:
             keyword_dict[row['id']] = Keyword(**row)

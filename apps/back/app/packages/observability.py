@@ -3,10 +3,10 @@ from langfuse import Langfuse, get_client
 from langfuse.langchain import CallbackHandler
 
 from app.core.config import Settings
+from app.core.config import settings as default_settings
 
-def get_langfuse_client(
-    settings: Settings = Settings()
-    ) -> Langfuse:
+def get_langfuse_client(settings: Settings | None = None) -> Langfuse:
+    settings = settings or default_settings
     if not settings.LANGFUSE_SECRET_KEY or not settings.LANGFUSE_PUBLIC_KEY:
         raise ValueError("Langfuse secret key and public key must be set in the environment variables.")
     return  Langfuse(

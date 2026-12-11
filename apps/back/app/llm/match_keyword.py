@@ -4,7 +4,6 @@ from psycopg.rows import dict_row
 from uuid import UUID
 import json
 from langfuse import observe
-from fastapi import BackgroundTasks
 from langfuse import get_client
 
 from ..db.connect_db import connect_to_postgres
@@ -14,8 +13,8 @@ from ..packages import get_logger
 from ..domain import Event, Keyword
 from ..db.retrieve import get_event_keywords, get_event_similar_keywords
 from ..llm.prompts import get_prompt
-from ..llm.outputs import EventKeywordMatchingAgentResult, EventKeywordMatchingJudgerResult, SimpleJudgerResult
-from ..packages import raw_message_json, get_llm_client, get_structured_output_client
+from ..llm.outputs import EventKeywordMatchingAgentResult, SimpleJudgerResult
+from ..packages import get_llm_client, get_structured_output_client
 from ..llm.invoke import invoke_with_retries
 from ..llm.evaluation.llm_judger import score_agent_output
 from ..packages.observability import get_langfuse_callback_for_current_span
@@ -188,7 +187,7 @@ def match_keywords_to_event (
         cursor = conn.cursor(row_factory=dict_row)
         for result in results:
             ref_id = result.get("keyword_ref")
-            if not ref_id in keyword_ref_id_map:
+            if ref_id not in keyword_ref_id_map:
                 if logger:
                     logger.warning(f"Reference ID {ref_id} not found in mapping for event {event.id}.")
                     continue

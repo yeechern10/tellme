@@ -1,6 +1,6 @@
 from typing import Literal, Optional, List, Any, Annotated
 from uuid import UUID
-from pydantic import BaseModel, Field, ConfigDict, field_validator, BeforeValidator
+from pydantic import Field, ConfigDict, BeforeValidator
 from pydantic.dataclasses import dataclass
 from datetime import datetime
 import json

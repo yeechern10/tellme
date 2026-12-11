@@ -1,5 +1,4 @@
-from pydantic import BaseModel, Field, BeforeValidator, PlainSerializer
-from uuid import UUID
+from pydantic import BaseModel, Field, PlainSerializer
 from typing import Any, Annotated
 from datetime import datetime, timezone
 

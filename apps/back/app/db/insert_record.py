@@ -1,13 +1,10 @@
-import sqlite3
 import json
-from datetime import datetime
 from psycopg import Connection, Cursor
 from psycopg import errors
 from psycopg.rows import dict_row
 import re
 import uuid
 from typing import Literal, Optional
-from pydantic import validate_call
 from logging import Logger
 
 from ..domain import Keyword, Article, Event
@@ -21,7 +18,7 @@ def get_conflict_condition(error_message: str):
         conflict_fields = match.group(1).split(',')
         conflict_values = match.group(2).split(',')
         conditions = []
-        for field, value in zip(conflict_fields, conflict_values):
+        for field, value in zip(conflict_fields, conflict_values, strict=False):
             conditions.append(f"{field.strip()} = '{value.strip()}'")
         conflict_condition = " AND ".join(conditions)
         

@@ -1,5 +1,3 @@
-import sys
-from pathlib import Path
 import requests
 import random
 from tqdm import tqdm
@@ -25,7 +23,7 @@ def main():
             "time_range": "pd",
             "language": "en"
             }
-        url = f"http://localhost:8000/v1/events:build"
+        url = "http://localhost:8000/v1/events:build"
         response = requests.post(url, json=request_body)
         if response.status_code == 200:
             events = response.json()

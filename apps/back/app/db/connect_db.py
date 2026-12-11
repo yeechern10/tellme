@@ -1,5 +1,4 @@
 import psycopg
-from dotenv import load_dotenv
 
 from ..core.config import settings
 

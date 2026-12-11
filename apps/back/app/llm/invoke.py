@@ -1,11 +1,10 @@
-from langfuse import observe, Langfuse, get_client
+from langfuse import observe, get_client
 from langfuse.langchain.CallbackHandler import LangchainCallbackHandler
 from langchain_core.messages import SystemMessage, HumanMessage
 from pydantic import BaseModel
 from typing import Callable, Optional, TypeVar
 
 from ..packages import raw_message_json
-from .prompts import get_prompt
 
 
 T = TypeVar("T", bound=BaseModel)
