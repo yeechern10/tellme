@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     FETCH_CONCURRENCY: int = 8  # article pages fetched at once
     FETCH_PER_HOST: int = 2  # ... and at most this many from one site
     FETCH_TOTAL_TIMEOUT_SECONDS: float = 180  # pages not fetched by then count as failed
+    JOB_WORKERS: int = 1  # build jobs (POST /v1/jobs) run at once; more wait as queued
+    JOB_RETENTION_DAYS: int = 30  # finished jobs older than this are deleted at startup
     AGENT_TEMPERATURE: float = 1
     JUDGER_TEMPERATURE: float = 1
     AGENT_SOURCE: str = "deepseek"

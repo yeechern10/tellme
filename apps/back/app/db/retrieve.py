@@ -4,6 +4,7 @@ Queries are batched (`= ANY(%s)`) instead of one query per row, and select only 
 article text and embeddings are not loaded for articles that are only context.
 """
 
+from datetime import datetime
 from logging import Logger
 from typing import Iterable, Optional
 from uuid import UUID
@@ -193,3 +194,26 @@ def get_event_similar_keywords(
     if logger:
         logger.info(f"Retrieved {len(keyword_ids)} similar keywords for event {event.id}.")
     return keyword_ids
+
+
+def list_recent_events(cursor: psycopg.Cursor, limit: int = 20, since: Optional[datetime] = None) -> list[Event]:
+    """Stored, summarized events, newest last-published first, with their articles and keywords."""
+    cursor.execute(f"""
+        SELECT id FROM {TABLE_NAMES['events']}
+        WHERE summary IS NOT NULL AND importance_score IS NOT NULL
+          AND published_at_range_start IS NOT NULL AND published_at_range_end IS NOT NULL
+          AND (%(since)s::timestamptz IS NULL OR published_at_range_end >= %(since)s::timestamptz)
+        ORDER BY published_at_range_end DESC, id
+        LIMIT %(limit)s""", {"since": since, "limit": limit})
+    ids = [row['id'] for row in cursor.fetchall()]
+    events: dict[UUID, Event] = {}
+    load_events(cursor, ids, events)
+    article_ids = list({a for e in events.values() for a in e.article_ids})
+    cursor.execute(f"""SELECT {", ".join(ARTICLE_CONTEXT_FIELDS)}, embedding IS NOT NULL AS embedded
+                       FROM {TABLE_NAMES['articles']} WHERE id = ANY(%s)""", (article_ids,))
+    articles = {row['id']: Article(**row) for row in cursor.fetchall()}
+    keywords: dict[UUID, Keyword] = {}
+    for event in events.values():
+        event.articles = {i: articles[i] for i in sorted(event.article_ids, key=str) if i in articles}
+        get_event_keywords(cursor, event, keywords)
+    return [events[i] for i in ids]

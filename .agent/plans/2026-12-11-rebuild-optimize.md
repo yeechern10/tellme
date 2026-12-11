@@ -174,6 +174,8 @@ Implement bounded concurrency against the Phase 3 execution model. Keep the API'
 
 ## Phase 5: API job execution + DAG update (gated on the compatibility decision above)
 
+> Status 2026-12-11: done as "job API beside the unchanged endpoint" (owner's decision, see the decision log). The DAG items (poll, email changes) are not done: the DAG keeps calling `/v1/events:build`.
+
 - **Endpoints** (implement only the path approved in the compatibility decision above):
   - Asynchronous option: `POST /v1/events:build` keeps the same request body and returns `202 {"job_id", "status"}` only if the breaking change is explicitly approved; otherwise add a separate async submit endpoint and preserve the existing endpoint contract.
   - `GET /v1/jobs/{job_id}`: returns `{status: queued|running|succeeded|failed, error?, result?: EventResponse}`. `EventResponse` keeps its current shape, so the email code barely changes.

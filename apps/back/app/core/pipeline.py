@@ -50,6 +50,7 @@ class PipelineState:
     updated_event_ids: set[EventKey] = field(default_factory=set)
     new_event_ids: set[str] = field(default_factory=set)
     failed_event_ids: set[EventKey] = field(default_factory=set)
+    failed_events: list[dict] = field(default_factory=list)  # {"title", "error"} per failed event
 
     @property
     def changed_event_ids(self) -> set[EventKey]:
@@ -209,8 +210,9 @@ def process_events(state: PipelineState, steps: PipelineSteps, tokenizer: Tokeni
             match_keywords_to_event(event_id=event_id, event_dict=state.events, keywords_dict=state.keywords,
                                     event_ref=event_ref, step=steps.keywords, db=db,
                                     background_tasks=background_tasks, logger=logger)
-        except Exception:
+        except Exception as e:
             state.failed_event_ids.add(event_id)
+            state.failed_events.append({"title": state.events[event_id].title, "error": f"{type(e).__name__}: {e}"})
             logger.exception(f"Event {event_ref} failed (trace {trace_id}); it is left out of the response.")
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency), thread_name_prefix="event") as pool:
@@ -244,7 +246,18 @@ def output(state: PipelineState, logger: Logger) -> list[Event]:
     return events
 
 
-def article_event_pipeline(
+@dataclass
+class BuildResult:
+    events: list[Event]
+    failed_events: list[dict]  # events left out of `events` because their summary or keyword step failed
+
+
+def article_event_pipeline(*args, **kwargs) -> list[Event]:
+    """The build behind POST /v1/events:build: the stored, summarized events (see `build`)."""
+    return build(*args, **kwargs).events
+
+
+def build(
     settings: Settings,
     query_list: list[str],
     time_range: Literal["pd", "pw", "pm", "py"],
@@ -254,7 +267,7 @@ def article_event_pipeline(
     embedding_model: Optional[HuggingFaceEmbeddings] = None,
     logger: Optional[Logger] = None,
     db: Optional[Database] = None,
-) -> list[Event]:
+) -> BuildResult:
     """Run one build. `db` is the API's connection pool; without one, each unit of work opens a connection."""
     if logger is None:
         logger = get_logger(__name__, log_level=settings.LOG_LEVEL)
@@ -269,7 +282,7 @@ def article_event_pipeline(
     collect(state, settings, query_list, time_range, language, embedding_model, db, logger)
     if not state.to_process_ids:
         logger.warning("No articles retrieved from the search API.")
-        return []
+        return BuildResult(events=[], failed_events=[])
     load_context(state, db, logger)
     group(state, steps, background_tasks, db, logger)
     resolve(state, steps, background_tasks, logger)
@@ -277,4 +290,4 @@ def article_event_pipeline(
 
     events = output(state, logger)
     logger.info(f"Pipeline completed. {len(events)} events generated.")
-    return events
+    return BuildResult(events=events, failed_events=list(state.failed_events))

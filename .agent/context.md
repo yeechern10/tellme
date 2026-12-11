@@ -27,7 +27,7 @@ Claude stops and asks before any change that would break one of these.
 - LLMs never receive database UUIDs, only short refs (`A_n`, `E_n`).
 - Existing prompt version files are never edited; changes go in a new `vX.Y.Z.txt` with a CHANGELOG entry.
 - Judger scoring runs in the background and never blocks the `/v1/events:build` response.
-- `POST /v1/events:build` request and response shapes stay compatible with the Airflow DAG.
+- `POST /v1/events:build` request and response shapes stay compatible with the Airflow DAG. (The job API was added beside it, not in its place.)
 - Settings load from `apps/back/.env`; per-step model settings fall back to the global `AGENT_*` / `JUDGER_*`.
 
 ## Runtime
@@ -36,6 +36,7 @@ Claude stops and asks before any change that would break one of these.
 - Postgres: port 5432, database `tellme_db`; schema from `apps/back/sql/init.sql` on first container start, then `uv run migrate` applies `sql/migrations/` (tracked in `schema_migrations`). The API holds a connection pool of up to `DB_POOL_MAX_SIZE` (default 6 = `EVENT_CONCURRENCY` 4 + 2) connections, opened at startup (startup fails within 10 s if Postgres is unreachable). Compose reads `POSTGRES_ADMIN` / `POSTGRES_ADMIN_PASSWORD`.
 - Airflow: `apps/dags`, UI on `127.0.0.1:8080`. It calls the API at `TELLME_EVENTS_BUILD_URL` (default `http://host.docker.internal:8000/v1/events:build`) with a 900 s timeout and emails the result over SMTP (`TELLME_EMAIL_*`).
 - The embedding model and tokenizer load at API startup; the first start downloads them from Hugging Face. Embedding runs on CPU (no GPU on the dev machine).
+- The API refuses to start while a migration in `sql/migrations/` is pending. Jobs (`build_jobs` table): `JOB_WORKERS` 1, `JOB_RETENTION_DAYS` 30.
 - Concurrency and limits (settings, `.env` overrides): `EVENT_CONCURRENCY` 4, `FETCH_CONCURRENCY` 8, `FETCH_PER_HOST` 2, `FETCH_TOTAL_TIMEOUT_SECONDS` 180, `LLM_TIMEOUT_SECONDS` 120, `OLLAMA_NUM_CTX` 16384, `AGENT_MAX_RETRIES` / `JUDGER_MAX_RETRIES` 3 (were 10 / 30).
 - Logs: `apps/back/logs/<logger>.log`.
 

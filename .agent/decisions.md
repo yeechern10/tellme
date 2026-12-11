@@ -106,3 +106,17 @@ Entry format:
   - Ollama clients use `OLLAMA_NUM_CTX`; the summary input budget is capped to it, so prompts are split instead of silently cut.
 - **Alternatives:** async rewrite (the stack is synchronous; threads suffice for I/O-bound work); embedding events in one batch after all summaries (the keyword step of each chain needs its event's embedding); reporting failed events in the response (changes the response shape; waits for the Phase 5 decision).
 - **Consequences:** a build can return fewer events than before when an event fails, instead of failing with a 500. The baseline harness's summary and keyword stage times are summed thread time. Up to `EVENT_CONCURRENCY` agent calls (and their queued judgers) hit the LLM providers at once.
+
+## 2026-12-11: Phase 5: job API beside the synchronous endpoint
+
+- **Context:** a build holds one HTTP request open for minutes. A dropped connection loses the result while the build goes on, an Airflow retry starts a second paid build, a restart loses the work, and the response has no place to report events that failed. The planned Gradio UI cannot hold a request open for minutes. The plan required the owner to choose between changing `POST /v1/events:build` to return a job id (and updating the DAG) or adding a job API beside it.
+- **Decision:** the owner chose to keep `POST /v1/events:build` unchanged (the DAG is not modified) and add:
+  - `POST /v1/jobs` (same `EventRequest`) → `202 {job_id, status}`; `GET /v1/jobs/{job_id}` → status, timestamps, `error`, `failed_events`, `result` (`EventResponse`); `GET /v1/events?limit=&since=` for the UI.
+  - Jobs are rows in `build_jobs` (migration `003`). A partial unique index allows one active (queued or running) job per request hash: a duplicate submit returns the active job with `200`. A finished request can be submitted again (the news changes).
+  - Jobs run on their own executor, `JOB_WORKERS` (1) at a time, so they don't compete with each other for LLM rate limits; the synchronous endpoint is separate.
+  - Terminal status: `succeeded` is written together with the result; if the build raises, or the result cannot be stored, the job is `failed` with the reason. If even that write fails, the row stays `running` until the next startup.
+  - Restart: at startup, jobs left `queued` or `running` are marked `failed` ("interrupted ... submit it again"), not re-run (a re-run is a new paid build over different news). Finished jobs older than `JOB_RETENTION_DAYS` (30) are deleted at startup.
+  - Judgers of a job are queued only after it is `succeeded`, on a separate single-thread executor (the "judgers never block the result" constraint). A failed job queues none, as the synchronous endpoint does.
+  - The API refuses to start while a migration is pending, so a missing `build_jobs` table is reported plainly.
+- **Alternatives:** changing `/v1/events:build` to `202 + job_id` and making the DAG poll (breaks a hard constraint; not needed now that a replayed build takes ~100 s); re-running interrupted jobs at startup (unexpected paid builds); a task queue such as Celery or Arq (a broker and a worker process for one daily build and a small UI).
+- **Consequences:** the hard constraint on `/v1/events:build` stands unchanged. Deploying this needs `uv run migrate` (migration `003`). A job that dies with the process is reported as failed only after the next startup. Jobs and the synchronous endpoint share the DB pool; with both running at once, event chains may wait briefly for a connection.

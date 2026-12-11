@@ -1,45 +1,19 @@
-from fastapi import APIRouter, Depends, BackgroundTasks, Request
-from pydantic import BaseModel
+from datetime import datetime
+from typing import Optional
+
+from fastapi import APIRouter, Depends, BackgroundTasks, Query, Request
+from psycopg.rows import dict_row
 from langfuse import observe, get_client
 
 from ...core.config import Settings
-from ...schemas import EventRequest, KeywordShow, ArticleShow, EventResponse
+from ...schemas import EventRequest, EventResponse, build_event_response  # noqa: F401 (re-exported)
 from ..deps import get_settings
 from ...core.pipeline import article_event_pipeline
+from ...db.retrieve import list_recent_events
 from ...packages import get_logger
-from ...domain import Event
 
 router = APIRouter()
 
-
-def _keyword_path(keyword) -> list[str]:
-    if not keyword.path_str:
-        return [keyword.label]
-    return [part.strip() for part in keyword.path_str.split(">")]
-
-
-def build_event_response(events: list[Event]) -> EventResponse:
-    """Serialize pipeline events. Keywords are listed by relevance, highest first."""
-    shown = []
-    for event in events:
-        keywords = sorted(event.keywords.values(), key=lambda pair: pair[1], reverse=True)
-        shown.append({
-            "title": event.title,
-            "summary": event.summary,
-            "published_at_range": event.published_at_range,
-            "importance_score": event.importance_score,
-            "keywords": [KeywordShow(label=k.label, path=_keyword_path(k)) for k, _ in keywords],
-            "articles": [
-                ArticleShow(title=a.title, link=a.link, snippet=a.snippet, published_at=a.published_at,
-                            source=a.source)
-                for a in event.articles.values()
-            ],
-        })
-    return EventResponse(events=shown)
-
-class TaskCreated(BaseModel):
-    task_id: str
-    status: str = "pending"
 
 @router.post("/events:build")
 @observe(name="build_events")
@@ -76,3 +50,15 @@ def build_events(
     logger.info(f"Built {len(response.events)} events.")
     return response
     
+
+
+@router.get("/events", response_model=EventResponse)
+def list_events(
+    request: Request,
+    limit: int = Query(20, ge=1, le=100),
+    since: Optional[datetime] = Query(None, description="Only events last published at or after this time"),
+) -> EventResponse:
+    """Stored events, newest first, in the same shape as a build's response."""
+    with request.app.state.db.connection() as conn:
+        events = list_recent_events(conn.cursor(row_factory=dict_row), limit=limit, since=since)
+    return build_event_response(events)

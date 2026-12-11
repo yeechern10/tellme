@@ -1,9 +1,10 @@
 from .request import EventRequest
-from .response import EventResponse, KeywordShow, ArticleShow
+from .response import ArticleShow, EventResponse, KeywordShow, build_event_response
 
 __all__ = [
     "EventRequest",
     "EventResponse",
     "KeywordShow",
-    "ArticleShow"
+    "ArticleShow",
+    "build_event_response",
 ]

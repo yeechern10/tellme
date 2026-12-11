@@ -37,13 +37,13 @@ uv run pytest                             # all tests; DB tests start pgvector v
 uv run pytest tests/unit                  # fast tests only, no Docker
 uv run pytest tests/pipeline/test_pipeline_characterization.py::test_second_run_attaches_new_article_to_existing_event
 uv run baseline record|run|compare ...    # reproducible quality/latency baseline; compare = before/after table
-uv run test-event-api --num 20            # smoke test: POSTs random leaf keywords to a running server
+uv run test-event-api --num 20            # smoke test: POSTs random leaf keywords to a running server (--job: via the job API)
 docker compose up -d                      # pgvector Postgres (runs sql/init.sql on first start) + API container
 ```
 
 Airflow, from `apps/dags`: `docker compose up -d`. The UI is at 127.0.0.1:8080. It reaches the API at `host.docker.internal:8000`.
 
-First-run order: `docker compose up -d` (Postgres) → `uv run migrate` → `uv run init-keywords` (keyword matching needs the seeded table) → `uv run tellme`. A pipeline run also needs the configured LLM endpoints (e.g. a local Ollama for judgers) and Langfuse to be reachable.
+First-run order: `docker compose up -d` (Postgres) → `uv run migrate` (the API refuses to start while a migration is pending) → `uv run init-keywords` (keyword matching needs the seeded table) → `uv run tellme`. A pipeline run also needs the configured LLM endpoints (e.g. a local Ollama for judgers) and Langfuse to be reachable.
 
 **Tests** (`apps/back/tests/`, CI in `.github/workflows/backend-ci.yml`):
 - `unit/`: no network, no DB. Includes the hard-constraint guards: `test_prompt_versions.py` fails if an existing prompt file changes (new version files must be added to `unit/prompt_hashes.json`), and `test_config.py` checks the settings fallbacks.
@@ -55,6 +55,14 @@ The smallest end-to-end check against a running server is `uv run test-event-api
 ```sh
 curl -X POST http://localhost:8000/v1/events:build -H "Content-Type: application/json" \
   -d '{"query_list": ["central bank interest rates"], "time_range": "pd", "language": "en"}'
+```
+
+The same build as a job (returns a `job_id` at once; poll until `status` is `succeeded` or `failed`):
+
+```sh
+curl -X POST http://localhost:8000/v1/jobs -H "Content-Type: application/json" \
+  -d '{"query_list": ["central bank interest rates"], "time_range": "pd", "language": "en"}'
+curl http://localhost:8000/v1/jobs/<job_id>
 ```
 
 Every build calls paid search and LLM APIs and writes to the DB. Don't repeat runs casually; keep `query_list` short and `time_range` at `pd` when testing.
@@ -70,6 +78,8 @@ Every build calls paid search and LLM APIs and writes to the DB. Don't repeat ru
 ## Architecture
 
 **Request flow:** `POST /v1/events:build` (`app/api/v1/events.py`, body `EventRequest`: `query_list`, `time_range` of pd/pw/pm/py, `language`) calls `app/core/pipeline.py:article_event_pipeline`. The call is synchronous and runs for a long time; the DAG allows a 900 s timeout. `build_events` is a plain `def`, so FastAPI runs it in its threadpool and other requests (`/health`) are served during a build. The embedding model (`BAAI/bge-m3`) and the tokenizer are loaded once in the FastAPI lifespan and passed in through `request.app.state`.
+
+**Job API** (`app/api/v1/jobs.py`, `app/core/jobs.py`): `POST /v1/jobs` takes the same `EventRequest`, stores a `build_jobs` row and returns `202 {job_id, status}` (or `200` with the active job when the same request is already queued or running). `GET /v1/jobs/{job_id}` returns `status` (queued/running/succeeded/failed), `error`, `failed_events` (events left out because a step failed) and `result` (an `EventResponse`). Jobs run `pipeline.build` on their own executor (`JOB_WORKERS`, default 1); a job is `succeeded` only once its result is stored, and its judgers are queued only after that, on a separate executor. At startup, jobs a previous process left queued or running are marked failed (not re-run) and finished jobs older than `JOB_RETENTION_DAYS` are deleted. `GET /v1/events?limit=&since=` lists stored events, newest first, in the `EventResponse` shape (for the UI). The Airflow DAG still uses `/v1/events:build`.
 
 **Pipeline stages** (`article_event_pipeline`):
 1. `packages/collect_news.collect_article_pipeline`: search (queries in parallel), dedupe, store, fetch full text (cloudscraper + trafilatura; `FETCH_CONCURRENCY` pages at once, `FETCH_PER_HOST` per site, pages unfinished after `FETCH_TOTAL_TIMEOUT_SECONDS` count as failed; only timeouts, 429 and 5xx are retried), embed (`llm/embedding.embed_texts` batches texts by length, since a batch is padded to its longest text), and write back the articles.
