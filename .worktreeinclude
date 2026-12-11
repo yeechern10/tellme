@@ -1,0 +1,8 @@
+# Gitignored files to copy into new worktrees (.gitignore syntax).
+# Only files that match a pattern here and are also gitignored get copied.
+
+# Backend settings (API keys, DB, Langfuse); loaded from apps/back/.env
+apps/back/.env
+
+# Airflow stack settings (SMTP, API URL)
+apps/dags/.env
