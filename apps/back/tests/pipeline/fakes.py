@@ -19,6 +19,7 @@ from app.llm.outputs import (
     EventKeywordMatchingAgentResult,
     EventResolutionAgentResult,
     EventSummaryAgentResult,
+    UncertainResolutionAgentResult,
 )
 
 DIM = 1024
@@ -159,6 +160,24 @@ def _respond(schema, text: str):
             "temporary_event_id": "T_1", "event_title": _titled(topic), "article_refs": refs,
             "confidence": 0.9, "evidence": "new topic",
         }]}
+
+    if schema is UncertainResolutionAgentResult:
+        payload = json.loads(text)
+        answer = {"match_candidate": [], "create_new": [], "non_event_articles": [], "still_uncertain": []}
+        for a in payload["articles"]:
+            topic = topic_of(a["title"] + " " + a["text"])
+            target = next((e for e in payload["candidate_events"] if topic and topic_of(e["event_title"]) == topic), None)
+            if a["title"].lower().startswith("opinion"):
+                answer["non_event_articles"].append({"article_ref": a["article_ref"], "reason": "opinion"})
+            elif target:
+                answer["match_candidate"].append({"event_ref": target["event_ref"], "article_refs": [a["article_ref"]],
+                                                  "confidence": 0.8, "evidence": "same topic in the text"})
+            elif topic:
+                answer["create_new"].append({"event_title": _titled(topic), "article_refs": [a["article_ref"]],
+                                             "confidence": 0.8, "evidence": "new topic in the text"})
+            else:
+                answer["still_uncertain"].append({"article_ref": a["article_ref"], "reason": "no topic"})
+        return answer
 
     if schema is EventSummaryAgentResult:
         payload = json.loads(text)

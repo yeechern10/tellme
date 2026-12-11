@@ -70,7 +70,7 @@ Every build calls paid search and LLM APIs and writes to the DB. Don't repeat ru
 ## Configuration
 
 - All settings live in `app/core/config.py` (pydantic-settings). They load from `apps/back/.env` (`app/core/paths.py:ENV_PATH`), not from the repo root.
-- Every pipeline step has an agent and a judger: `ARTICLE_EVENT_GROUPING`, `EVENT_RESOLUTION`, `EVENT_SUMMARY`, `EVENT_KEYWORD_MATCHING`. Each one's `<STEP>_<AGENT|JUDGER>_SOURCE/MODEL` falls back to the global `AGENT_*` or `JUDGER_*` (`_apply_config_fallbacks`).
+- Every pipeline step has an agent and a judger: `ARTICLE_EVENT_GROUPING`, `EVENT_RESOLUTION`, `UNCERTAIN_RESOLUTION`, `EVENT_SUMMARY`, `EVENT_KEYWORD_MATCHING` (`Settings.STEP_PREFIXES`). Each one's `<STEP>_<AGENT|JUDGER>_SOURCE/MODEL` falls back to the global `AGENT_*` or `JUDGER_*` (`_apply_config_fallbacks`).
 - Supported sources are `ollama`, `deepseek`, and `openai` (`app/packages/get_llm_client.py`). API keys are resolved per source by `Settings._get_api_key`. To add a provider, change both places.
 - `SEARCH_API` must be `brave` (the only implemented search; `serper` is rejected at load) with `BRAVE_SEARCH_API_KEY`.
 - Startup fails if any key the configured search or step sources need is unset (`Settings.missing_required_keys`). Langfuse keys are needed for tracing.
@@ -84,8 +84,9 @@ Every build calls paid search and LLM APIs and writes to the DB. Don't repeat ru
 **Pipeline stages** (`article_event_pipeline`):
 1. `packages/collect_news.collect_article_pipeline`: search (queries in parallel), dedupe, store, fetch full text (cloudscraper + trafilatura; `FETCH_CONCURRENCY` pages at once, `FETCH_PER_HOST` per site, pages unfinished after `FETCH_TOTAL_TIMEOUT_SECONDS` count as failed; only timeouts, 429 and 5xx are retried), embed (`llm/embedding.embed_texts` batches texts by length, since a batch is padded to its longest text), and write back the articles.
 2. Look up DB context. For each article, find existing linked events (`db/retrieve.get_article_event`) and pgvector-similar articles (`get_similar_articles`).
-3. `llm/grouping.group_articles_by_event`: an LLM groups the new articles into candidate events and marks non-event or uncertain articles.
+3. `llm/grouping.group_articles_by_event`: an LLM groups the new articles into candidate events and marks non-event or uncertain articles. Input that would not fit the agent's context (or more than 100 articles) is grouped in batches; group refs get a batch prefix (`B2_G_1`).
 4. `llm/resolution.event_resolution` (per group): an LLM decides whether to attach the group to an existing event (a similar-article event or one from the same batch) or create a new one.
+4b. `llm/uncertain.resolve_uncertain_articles`: articles grouping or resolution left uncertain are reviewed with their text (up to 8 per call, 4,000 characters each) against the run's candidate events: matched, made a new event, discarded as non-events, or left out if still uncertain. `UNCERTAIN_RESOLUTION_ENABLED=false` turns it off.
 5. `llm/summary.event_summary` (per new or updated event): an LLM writes the summary and importance score from the JSON its prompt documents (`event` with the current summary + `articles`, oldest first, split into batches by `get_contents`; each batch sees the previous batch's summary). Then the event and its relationships are written to the DB here. An event with no article text at all is not stored.
 6. `llm/match_keyword.match_keywords_to_event`: an LLM picks IPTC keywords from embedding-similar candidates.
 
@@ -99,15 +100,16 @@ Steps 5 and 6 run as one chain per event (`process_events`), `EVENT_CONCURRENCY`
 - a Langfuse `total_attempts` score;
 - queues `llm/evaluation/llm_judger.score_agent_output` as a FastAPI `BackgroundTask`. Judgers return a single plain-text numeric score, parsed by `parse_single_score`, which is posted to Langfuse as `overall_score`.
 
-Both score ids include the step's `score_ref` (group or event ref), so each agent call gets its own scores in a trace. Tests and `tools/baseline.py` patch `get_llm_client`, `get_client`, `get_structured_output_client` and `invoke_with_retries` in `app.llm.agent_runner`.
+Both score ids include the step's `score_ref` (group or event ref), so each agent call gets its own scores in a trace. `run_agent(..., judge=False)` skips the judger: a summary written over several batches is judged once, on the final batch. The judger shortens the middle of the agent input when the message would not fit its context window (`fit_agent_input`); the agent output is never cut. Tests and `tools/baseline.py` patch `get_llm_client`, `get_client`, `get_structured_output_client` and `invoke_with_retries` in `app.llm.agent_runner`.
 
 Output schemas are pydantic models in `app/llm/outputs/`.
 
 **Prompts are versioned files.** They live at `app/llm/prompts/<agent_or_judger_name>/vX.Y.Z.txt`, and each directory has a `CHANGELOG.md`. `"latest"` resolves to the highest semver file, and `deprecated *.txt` names sort lowest. Prompt-version settings are checked at startup, so a missing version fails fast. Langfuse metadata records `prompt_version`, which is why existing version files are frozen (hard constraint).
 
 **Adding a pipeline step** (agent + judger) touches:
-- `app/core/config.py`: `<STEP>_AGENT_*` / `<STEP>_JUDGER_*` source, model and prompt-version fields; the step prefix in `_apply_config_fallbacks` and `missing_required_keys`; `_PROMPT_DIRS` entries.
-- `app/llm/prompts/<step>_agent/` and `<step>_judger/`, each with `v1.0.0.txt` and `CHANGELOG.md`.
+- `app/core/config.py`: `<STEP>_AGENT_*` / `<STEP>_JUDGER_*` source, model and prompt-version fields; the step prefix in `STEP_PREFIXES` (used by `_apply_config_fallbacks` and `missing_required_keys`); `_PROMPT_DIRS` entries.
+- `app/llm/prompts/<step>_agent/` and `<step>_judger/`, each with `v1.0.0.txt` and `CHANGELOG.md`; their hashes in `tests/unit/prompt_hashes.json`.
+- Its schema name in `STEPS` and its pipeline function in `STAGES` in `tools/baseline.py`, and an answer for its schema in `tests/pipeline/fakes._respond`.
 - An output schema in `app/llm/outputs/`.
 - An `AgentStep` in `PipelineSteps.from_settings` (`app/llm/agent_runner.py`), a step module in `app/llm/` that builds the input and calls `run_agent`, and the call in `article_event_pipeline`.
 

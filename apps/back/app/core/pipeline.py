@@ -28,6 +28,7 @@ from ..llm.refs import RefMap
 from ..llm.resolution import event_resolution
 from ..llm.summary import event_summary
 from ..llm.tokenizer import TokenizerWrapper
+from ..llm.uncertain import resolve_uncertain_articles
 from ..packages import collect_article_pipeline, get_logger
 from .config import Settings
 
@@ -178,17 +179,70 @@ def resolve(state: PipelineState, steps: PipelineSteps, background_tasks: Option
             article_ids = article_refs.ids(new_event["article_refs"], logger, "article")
             if not article_ids:
                 continue
-            new_event_id = f"new_event_{len(state.new_event_ids) + 1}"
-            state.new_event_ids.add(new_event_id)
-            state.events[new_event_id] = Event(title=new_event["event_title"], article_ids=set(article_ids),
-                                               new_article_ids=set(article_ids))
-            event_refs.add(new_event_id, ref=new_event_id)  # the resolution prompts name these new_event_<n>
-            # later groups may join this event instead of creating the same one again
-            state.same_batch_event_ids.add(new_event_id)
+            _new_event(state, new_event["event_title"], article_ids)
 
         state.uncertain_ids.update(article_refs.ids([a["article_ref"] for a in result["uncertain_articles"]],
                                                     logger, "article"))
-    # TODO (Phase 6): resolve the uncertain articles instead of leaving them out.
+
+
+def _new_event(state: PipelineState, title: str, article_ids: list[UUID]) -> None:
+    new_event_id = f"new_event_{len(state.new_event_ids) + 1}"
+    state.new_event_ids.add(new_event_id)
+    state.events[new_event_id] = Event(title=title, article_ids=set(article_ids), new_article_ids=set(article_ids))
+    state.event_refs.add(new_event_id, ref=new_event_id)  # the resolution prompts name these new_event_<n>
+    state.same_batch_event_ids.add(new_event_id)  # later groups may join this event instead of creating it again
+
+
+def resolve_uncertain(state: PipelineState, steps: PipelineSteps, enabled: bool,
+                      background_tasks: Optional[BackgroundTasks], db: Database, logger: Logger) -> None:
+    """Stage 4b: review the text of articles left uncertain, instead of dropping them."""
+    placed = {i for e in state.events.values() for i in e.new_article_ids}
+    pending = sorted((i for i in state.uncertain_ids
+                      if i not in state.discarded_ids and i not in placed and not state.articles[i].event_ids),
+                     key=str)
+    if not pending:
+        return
+    if not enabled:
+        logger.info(f"{len(pending)} uncertain articles left out (UNCERTAIN_RESOLUTION_ENABLED is off).")
+        return
+
+    candidates = set(state.same_batch_event_ids)
+    for article_id in pending:
+        for similar_id in state.articles[article_id].similar_article_ids:
+            if similar_id in state.articles:
+                candidates.update(state.articles[similar_id].event_ids)
+    candidates = sorted(candidates, key=str)
+
+    article_refs, event_refs = state.article_refs, state.event_refs
+    still, discarded = 0, []
+    for result in resolve_uncertain_articles(pending, candidates, state.articles, state.events, article_refs,
+                                             event_refs, steps.uncertain, background_tasks, logger):
+        for match in result["match_candidate"]:
+            event_id = event_refs.id(match["event_ref"])
+            if event_id is None or event_id not in candidates:
+                logger.warning(f"LLM returned unknown event ref {match['event_ref']!r}; ignoring the match.")
+                continue
+            article_ids = [i for i in article_refs.ids(match["article_refs"], logger, "article") if i in pending]
+            if article_ids:
+                state.updated_event_ids.add(event_id)
+                state.events[event_id].new_article_ids.update(article_ids)
+        for new_event in result["create_new"]:
+            article_ids = [i for i in article_refs.ids(new_event["article_refs"], logger, "article") if i in pending]
+            if article_ids:
+                _new_event(state, new_event["event_title"], article_ids)
+        for verdict in result["non_event_articles"]:
+            for article_id in article_refs.ids([verdict["article_ref"]], logger, "article"):
+                if article_id in pending:
+                    article = state.articles[article_id]
+                    article.discarded, article.discarded_reason = True, verdict["reason"]
+                    state.discarded_ids.add(article_id)
+                    discarded.append(article)
+        still += len(result["still_uncertain"])
+    if discarded:
+        with db.connection() as conn:
+            mark_articles_discarded(conn, discarded, logger=logger)
+    logger.info(f"Uncertain articles: {len(pending)} reviewed, {len(discarded)} not events, {still} still uncertain "
+                f"(left out).")
 
 
 def process_events(state: PipelineState, steps: PipelineSteps, tokenizer: TokenizerWrapper,
@@ -286,6 +340,7 @@ def build(
     load_context(state, db, logger)
     group(state, steps, background_tasks, db, logger)
     resolve(state, steps, background_tasks, logger)
+    resolve_uncertain(state, steps, settings.UNCERTAIN_RESOLUTION_ENABLED, background_tasks, db, logger)
     process_events(state, steps, tokenizer, embedding_model, background_tasks, db, settings.EVENT_CONCURRENCY, logger)
 
     events = output(state, logger)

@@ -194,6 +194,8 @@ Implement bounded concurrency against the Phase 3 execution model. Keep the API'
 
 ## Phase 6: cost and quality
 
+> Status 2026-12-11: done in code (`24e03df` and the uncertain-step commit). Temperature defaults changed in code; the owner's `.env` still overrides them. Not measured against B0/B1 yet (paid run).
+
 - **Judger input:** truncate or summarize `agent_input` to fit the judger's context; for the summary step, judge once per event, not per batch.
 - **Skip wasted LLM calls:** no keyword-matching call when there are 0 candidates; skip groups already linked.
 - **Grouping:** batch grouping input when articles exceed the context budget (the TODOs at pipeline.py:109/195).

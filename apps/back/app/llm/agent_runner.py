@@ -29,6 +29,7 @@ from .outputs import (
     EventKeywordMatchingAgentResult,
     EventResolutionAgentResult,
     EventSummaryAgentResult,
+    UncertainResolutionAgentResult,
 )
 from .prompts import get_prompt
 
@@ -110,6 +111,7 @@ class PipelineSteps:
     resolution: AgentStep
     summary: AgentStep
     keywords: AgentStep
+    uncertain: AgentStep
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "PipelineSteps":
@@ -119,6 +121,7 @@ class PipelineSteps:
             summary=AgentStep.from_settings(settings, "event_summary", EventSummaryAgentResult,
                                             max_output_tokens=settings.EVENT_SUMMARY_MAX_OUTPUT_TOKENS),
             keywords=AgentStep.from_settings(settings, "event_keyword_matching", EventKeywordMatchingAgentResult),
+            uncertain=AgentStep.from_settings(settings, "uncertain_resolution", UncertainResolutionAgentResult),
         )
 
 

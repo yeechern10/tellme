@@ -18,7 +18,7 @@ How the system works (pipeline, agent pattern, prompts, DB) is in the root `CLAU
 | Scheduling | Apache Airflow 3.4.0 (LocalExecutor, own Postgres 16) |
 | UI | Gradio (`apps/web/gradio-ui`, its own uv project; scaffold only) |
 
-Default models: agents `deepseek` / `deepseek-flash`; judgers `ollama` / `gemma4:e4b`; chat agent `ollama` / `maternion/minicpm5:2b`.
+Default models: agents `deepseek` / `deepseek-flash`; judgers `ollama` / `gemma4:e4b`; chat agent `ollama` / `maternion/minicpm5:2b`. Code defaults: agent temperature 0.2, judger temperature 0, 3 attempts per call. The owner's `.env` overrides some of these: `AGENT_TEMPERATURE = 0.2`, `JUDGER_TEMPERATURE = 1.0`, `AGENT_MAX_RETRIES = 10`, `JUDGER_MAX_RETRIES = 30` (B0 and B1 ran with these).
 
 ## Hard constraints
 

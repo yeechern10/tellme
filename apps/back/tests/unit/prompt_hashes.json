@@ -18,5 +18,7 @@
   "event_summary_agent/v1.0.0.txt": "fceaea1042da264c1df6340a614815d56e066bb43dba01ee5ceb451fe5249663",
   "event_summary_judger/v1.0.0.txt": "93b0a4730945504d0a7b83b1300b99fdef7844edc037df2654794241f8a1c348",
   "event_summary_judger/v2.0.0.txt": "55e3f46fc0bf1171eec28f2a1cbcd9bbcdb03ad4222b4a0f5f5a85b2d6f7869c",
-  "event_summary_judger/v3.0.0.txt": "070f8b74646437674950514f12fe047c4842e05486988adec097569340fde676"
+  "event_summary_judger/v3.0.0.txt": "070f8b74646437674950514f12fe047c4842e05486988adec097569340fde676",
+  "uncertain_resolution_agent/v1.0.0.txt": "10f5040e9cb8bc83c81455d12eacf2e706cc9e529c55ed09a365f9081645061e",
+  "uncertain_resolution_judger/v1.0.0.txt": "d7587b0687d51893d134766c52f598f236ae2c74a9fc01c8704347a8a848dddd"
 }

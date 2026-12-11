@@ -45,9 +45,10 @@ STEPS = {
     "EventResolutionAgentResult": "event_resolution",
     "EventSummaryAgentResult": "event_summary",
     "EventKeywordMatchingAgentResult": "event_keyword_matching",
+    "UncertainResolutionAgentResult": "uncertain_resolution",
 }
-STAGES = ["collect_article_pipeline", "group_articles_by_event", "event_resolution", "event_summary",
-          "match_keywords_to_event"]
+STAGES = ["collect_article_pipeline", "group_articles_by_event", "event_resolution", "resolve_uncertain_articles",
+          "event_summary", "match_keywords_to_event"]
 
 
 # ---------------------------------------------------------------- sample record / replay
