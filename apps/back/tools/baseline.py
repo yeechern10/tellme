@@ -48,7 +48,10 @@ STEPS = {
     "UncertainResolutionAgentResult": "uncertain_resolution",
 }
 STAGES = ["collect_article_pipeline", "group_articles_by_event", "event_resolution", "resolve_uncertain_articles",
-          "event_summary", "match_keywords_to_event"]
+          "event_summary", "match_keywords_to_event", "process_events"]
+# Stages that run one after another before the event stage: their times are wall time.
+SEQUENTIAL_STAGES = ("collect_article_pipeline", "group_articles_by_event", "event_resolution",
+                     "resolve_uncertain_articles")
 
 
 # ---------------------------------------------------------------- sample record / replay
@@ -287,6 +290,25 @@ def _dist(values: list[float]) -> dict | None:
             "min": round(min(values), 3), "max": round(max(values), 3)}
 
 
+def event_stage_seconds(run: dict) -> float:
+    """Wall time of the summary + keyword stage. Measured (`process_events`) since it was added to STAGES;
+    for older results, the wall time minus the stages that ran one after another before it."""
+    stages = run["stage_seconds"]
+    if stages.get("process_events"):
+        return stages["process_events"]
+    return run["wall_seconds"] - sum(stages.get(s, 0.0) for s in SEQUENTIAL_STAGES)
+
+
+def per_event(runs: list[dict]) -> dict:
+    """Seconds per event, so builds that find different numbers of events can be compared."""
+    ok = [r for r in runs if r["ok"] and r["events"]]
+    return {
+        "seconds_per_event": _dist([r["wall_seconds"] / r["events"] for r in ok]),
+        "event_stage_seconds": _dist([event_stage_seconds(r) for r in ok]),
+        "event_stage_seconds_per_event": _dist([event_stage_seconds(r) / r["events"] for r in ok]),
+    }
+
+
 def aggregate(runs: list[RunMetrics]) -> dict:
     steps = sorted({s for r in runs for s in (*r.attempts, *r.failed_calls, *r.input_tokens)})
     judgers = sorted({j for r in runs for j in r.judger_scores})
@@ -297,6 +319,7 @@ def aggregate(runs: list[RunMetrics]) -> dict:
         "wall_seconds": _dist([r.wall_seconds for r in runs]),
         "stage_seconds": {s: _dist([r.stage_seconds.get(s, 0.0) for r in runs]) for s in STAGES},
         "events_per_run": _dist([r.events for r in runs if r.ok]),
+        **per_event([asdict(r) for r in runs]),
         "steps": {s: {
             "attempts_per_call": _dist([a for r in runs for a in r.attempts.get(s, [])]),
             "failed_calls": sum(r.failed_calls.get(s, 0) for r in runs),
@@ -372,6 +395,10 @@ def comparison_rows(before: dict, after: dict) -> list[tuple[str, dict | None, d
     for stage in sorted(set(b["stage_seconds"]) | set(a["stage_seconds"])):
         rows.append((f"latency s: {stage}", b["stage_seconds"].get(stage), a["stage_seconds"].get(stage)))
     rows.append(("events per run", b["events_per_run"], a["events_per_run"]))
+    pb, pa = per_event(before.get("runs", [])), per_event(after.get("runs", []))  # recomputed: older results lack them
+    rows.append(("latency s per event (wall / events)", pb["seconds_per_event"], pa["seconds_per_event"]))
+    rows.append(("event stage s (summary + keywords, wall)", pb["event_stage_seconds"], pa["event_stage_seconds"]))
+    rows.append(("event stage s per event", pb["event_stage_seconds_per_event"], pa["event_stage_seconds_per_event"]))
     for step in sorted(set(b["steps"]) | set(a["steps"])):
         bs, as_ = b["steps"].get(step, {}), a["steps"].get(step, {})
         for key, label in (("input_tokens_per_run", "in tokens/run"), ("output_tokens_per_run", "out tokens/run"),

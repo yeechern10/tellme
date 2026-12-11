@@ -133,3 +133,13 @@ Entry format:
   - Code defaults: `AGENT_TEMPERATURE` 0.2, `JUDGER_TEMPERATURE` 0. The owner's `.env` overrides them (judgers at 1.0), and the retry limits (10 and 30); changing `.env` is left to the owner.
 - **Alternatives:** sending uncertain articles back through the resolution prompt (it works from titles and snippets only, which is why they were uncertain); full article text for uncertain articles (the beginning identifies the occurrence; full text multiplies cost); judging every summary batch (each judgement sees only part of the event).
 - **Consequences:** a run with uncertain articles makes one more agent call per 8 such articles, plus its judger, and can return more events than before. Judger scores for summaries now cover one call per event, so `n` drops for multi-batch events. Baseline compare shows the new step as its own row.
+
+## 2026-12-12: Compare builds per event; event concurrency 4 → 8
+
+- **Context:** B2 found 12 events per run instead of 3 and took 123 s instead of 97 s. Total latency alone made the build look slower although each event got cheaper; the owner asked for a per-event measure and less latency growth from more events.
+- **Decision:**
+  - The baseline harness times the event stage as a whole (`process_events`, wall time) and reports latency per event, event-stage wall time and event-stage time per event; `compare` recomputes them from the runs, so older result files compare too (event stage derived as wall time minus the earlier sequential stages).
+  - `EVENT_CONCURRENCY` default 4 → 8, `DB_POOL_MAX_SIZE` 6 → 10. The event stage waits on the LLM API (summary ~5 s, keywords ~2 s per event in B2), so twice the concurrency should roughly halve it for ~12 events without more CPU.
+  - The eval history and what it supports are kept in `.agent/context.md` ("Eval history", "What the evals support").
+- **Alternatives:** starting summaries before resolution finishes (later groups and the uncertain step can still add articles to an event, which would mean summarizing it twice); a shorter embedding window to cut the fixed ~80 s (changes similarity results; needs its own eval).
+- **Consequences:** up to 8 summary or keyword calls hit DeepSeek at once; queued judgers likewise reach Ollama sooner. Not yet measured (B3).

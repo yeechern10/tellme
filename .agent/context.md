@@ -33,11 +33,11 @@ Claude stops and asks before any change that would break one of these.
 ## Runtime
 
 - API: `uv run tellme` on `0.0.0.0:8000`, single worker, reload on. Container: `apps/back/docker/Dockerfile` (uv image, runs `uv sync --frozen` at start).
-- Postgres: port 5432, database `tellme_db`; schema from `apps/back/sql/init.sql` on first container start, then `uv run migrate` applies `sql/migrations/` (tracked in `schema_migrations`). The API holds a connection pool of up to `DB_POOL_MAX_SIZE` (default 6 = `EVENT_CONCURRENCY` 4 + 2) connections, opened at startup (startup fails within 10 s if Postgres is unreachable). Compose reads `POSTGRES_ADMIN` / `POSTGRES_ADMIN_PASSWORD`.
+- Postgres: port 5432, database `tellme_db`; schema from `apps/back/sql/init.sql` on first container start, then `uv run migrate` applies `sql/migrations/` (tracked in `schema_migrations`). The API holds a connection pool of up to `DB_POOL_MAX_SIZE` (default 10 = `EVENT_CONCURRENCY` 8 + 2) connections, opened at startup (startup fails within 10 s if Postgres is unreachable). Compose reads `POSTGRES_ADMIN` / `POSTGRES_ADMIN_PASSWORD`.
 - Airflow: `apps/dags`, UI on `127.0.0.1:8080`. It calls the API at `TELLME_EVENTS_BUILD_URL` (default `http://host.docker.internal:8000/v1/events:build`) with a 900 s timeout and emails the result over SMTP (`TELLME_EMAIL_*`).
 - The embedding model and tokenizer load at API startup; the first start downloads them from Hugging Face. Embedding runs on CPU (no GPU on the dev machine).
 - The API refuses to start while a migration in `sql/migrations/` is pending. Jobs (`build_jobs` table): `JOB_WORKERS` 1, `JOB_RETENTION_DAYS` 30.
-- Concurrency and limits (settings, `.env` overrides): `EVENT_CONCURRENCY` 4, `FETCH_CONCURRENCY` 8, `FETCH_PER_HOST` 2, `FETCH_TOTAL_TIMEOUT_SECONDS` 180, `LLM_TIMEOUT_SECONDS` 120, `OLLAMA_NUM_CTX` 16384, `AGENT_MAX_RETRIES` / `JUDGER_MAX_RETRIES` 3 (were 10 / 30).
+- Concurrency and limits (settings, `.env` overrides): `EVENT_CONCURRENCY` 8 (4 until B2), `FETCH_CONCURRENCY` 8, `FETCH_PER_HOST` 2, `FETCH_TOTAL_TIMEOUT_SECONDS` 180, `LLM_TIMEOUT_SECONDS` 120, `OLLAMA_NUM_CTX` 16384, `AGENT_MAX_RETRIES` / `JUDGER_MAX_RETRIES` 3 (were 10 / 30).
 - Logs: `apps/back/logs/<logger>.log`.
 
 ## Testing layout
@@ -68,27 +68,46 @@ Baseline B0: 2026-12-11, commit `8fe766a` (pipeline code equal to `main` `ab6a23
 | Failure rate | 0 of 3 runs, 0 judger failures | B0 |
 | Live `/v1/events:build` latency for the DAG's request | not measured: live search results vary. Recording the sample's search + fetch alone took ~9 min. | |
 
-Run B1: 2026-12-11, commit `72ebbb0` (after Phases 1–4), same sample, same models, temperatures and prompt versions as B0, 3 runs. Result file: `apps/back/baselines/results/20261211T121122Z-daily-2026-12-11.json`. Compared with `uv run baseline compare`:
+### Eval history
 
-| Metric | B0 | B1 |
-|---|---|---|
-| Latency, replayed sample (wall) | 377 s (370–386) | 97 s (95–100) |
-| Collect stage (mostly embedding in a replay) | 344 s | 79 s |
-| Judger means: grouping / resolution / summary / keywords | 0.93 / 0.922 / 0.889 / 0.835 | 0.933 / 0.902 / 0.90 / 0.852 (all inside B0's run ranges) |
-| Attempts per agent call | 1.0 | 1.0 |
-| Events per run | 4.3 (2–8) | 3.0 (3–3) |
-| Failure rate | 0 of 3 | 0 of 3 |
+All runs replay sample `daily-2026-12-11` (44 articles) 3 times with the same models, prompt versions (plus the new `uncertain_resolution` v1.0.0 in B2) and `.env` settings (agents 0.2, judgers `gemma4:e4b` at 1.0, retries 10/30). Values are means with the range over the 3 runs. Compare any two result files with `uv run baseline compare <before> <after>`; it now prints the per-event rows too (recomputed from the runs, so old files work).
 
-B1 summary scores are not strictly comparable with B0 (the summary input changed in Phase 1). B1 summary and keyword stage times are summed over event threads.
+| Run | B0 | B1 | B2 |
+|---|---|---|---|
+| Commit / what changed | `8fe766a`, original pipeline | `72ebbb0`, Phases 1–4 (fixes, refactor, DB pool, concurrency, length-batched embeddings) | `a2306b5`, Phase 6 (uncertain-article step, judger fitting, grouping batches) |
+| Result file (`apps/back/baselines/results/`) | `20261211T052838Z-…` | `20261211T121122Z-…` | `20261211T135555Z-…` |
+| Latency per build (wall) | 377 s (370–386) | 97 s (95–100) | 123 s (120–128) |
+| Collect stage (search/fetch replayed, so mostly embedding) | 344 s | 79 s | 87 s |
+| Event stage (summary + keywords, wall) | 21.6 s | 8.7 s (8.2–9.6) | 23.5 s (21.6–25.7) |
+| Events per run | 4.3 (2–8) | 3.0 (3–3) | 12.0 (11–13) |
+| **Latency per event** (wall / events) | 120 s | 32.3 s (31.5–33.2) | 10.3 s (9.8–11.1) |
+| **Event stage per event** | 5.39 s | 2.91 s (2.72–3.18) | 1.96 s (1.94–1.97) |
+| Judger: grouping | 0.930 | 0.933 | 0.920 |
+| Judger: resolution | 0.922 | 0.902 | 0.914 |
+| Judger: summary | 0.889 | 0.900 | 0.904 |
+| Judger: keywords | 0.835 | 0.852 | 0.849 |
+| Judger: uncertain resolution | – | – | 0.892 |
+| Attempts per agent call | 1.0 | 1.0 | 1.0 |
+| Tokens per run, summary (in / out) | 22,417 / 1,739 | 21,268 / 1,261 | 37,621 / 4,284 |
+| Tokens per run, keywords (in / out) | 5,299 / 1,021 | 3,646 / 717 | 14,033 / 2,717 |
+| Tokens per run, resolution (in / out) | 14,766 / 889 | 10,172 / 634 | 10,764 / 675 |
+| Tokens per run, uncertain (in / out) | – | – | 8,782 / 1,020 |
+| Failed runs / judger failures | 0 / 0 | 0 / 0 | 0 / 0 |
 
-Run B2: 2026-12-11, commit `a2306b5` (after Phase 6), same sample and settings, 3 runs. Result file: `apps/back/baselines/results/20261211T135555Z-daily-2026-12-11.json`. Grouping marked 10–15 of the 44 articles uncertain in each run; before Phase 6 they were dropped, now the `uncertain_resolution` step placed all but 1 (in total over 3 runs).
+Notes on comparability:
+- Event stage before B2 is derived (wall time minus the stages that ran one after another before it); from B3 on it is measured (`process_events` stage).
+- Summary judger scores are not strictly comparable between B0 and later runs: the summary input changed in Phase 1.
+- B2 ran before commit `9857623`: in B2, the second uncertain-review call of a run could not see events the first one created, so B2 may count a few duplicate events (one run had three events for one Nvidia 10-Q filing).
 
-| Metric | B1 | B2 |
-|---|---|---|
-| Latency, replayed sample (wall) | 97 s | 123 s (120–128) |
-| Events per run | 3.0 | 12.0 (11–13) |
-| Judger means: grouping / resolution / summary / keywords / uncertain | 0.933 / 0.902 / 0.90 / 0.852 / – | 0.92 / 0.914 / 0.904 / 0.849 / 0.892 |
-| Attempts per agent call | 1.0 | 1.0 |
-| Tokens per run (in / out), summary / keywords / uncertain | 21,268 / 1,261; 3,646 / 717; – | 37,621 / 4,284; 14,033 / 2,717; 8,782 / 1,020 |
+### What the evals support (for future decisions)
 
-More events mean more summary and keyword calls, which is most of the added latency and tokens. B2 ran before the fix in the next commit (each uncertain call now also sees the events the previous call created); in B2 the second call of a run could create duplicates, e.g. three events for one Nvidia 10-Q filing.
+- **Quality has been flat.** Every judger mean in B1 and B2 is inside B0's run-to-run range. With 3 runs and a `gemma4:e4b` judger at temperature 1.0, only differences outside the before-range (starred by `compare`) are evidence; smaller moves are noise.
+- **Coverage was the real gap.** In B2 grouping marked 10–15 of 44 articles uncertain per run; before Phase 6 these were dropped silently (counts for B0/B1 were not logged, but the grouping prompt and input were the same). The uncertain step turned them into events (3 → 12 per run) at a judger score of 0.892. Event quality for the new events rests on that score and a manual look at one run; no labeled check exists.
+- **Latency has a fixed part and a per-event part.** Fixed: ~90–100 s per build before the event stage, almost all CPU embedding of article text (77 s for the sample's 27 full texts); it does not grow with events. Per event: ~2 s of event-stage wall time at `EVENT_CONCURRENCY` 4. Use latency per event to compare builds that find different numbers of events, and total latency for the DAG's 900 s limit.
+- **Cost grows with events.** Per event, B2 spent about 3,100 input / 360 output summary tokens and 1,200 / 230 keyword tokens; the uncertain step adds about 1,100 / 130 per uncertain article.
+- **Levers not taken yet:**
+  - Embedding window 2,048 tokens instead of 8,192: 55 s instead of 77 s on the sample, but vectors change (minimum self-cosine 0.869), so similar-article matching changes. Needs its own eval.
+  - A GPU for embedding (none on the dev machine).
+  - Judger temperature 0 (code default; `.env` keeps 1.0): less score noise, but scores before and after are not comparable, so re-baseline when switching.
+- **Pending measurement (B3):** the uncertain-call fix (`9857623`) and `EVENT_CONCURRENCY` 4 → 8 (expected: event stage for ~12 events from ~23 s to ~12 s).
+- **Not measured:** live `/v1/events:build` latency (search results vary; recording the sample's search + fetch one page at a time took ~9 min, now parallel).

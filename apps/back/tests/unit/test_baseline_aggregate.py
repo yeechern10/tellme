@@ -48,3 +48,18 @@ def test_compare_reports_config_changes_and_relative_change():
 def test_compare_warns_when_samples_differ():
     assert "WARNING: different samples" in compare_results(_result("a", "1", 0.2, 1.0, 0.9),
                                                            _result("b", "1", 0.2, 1.0, 0.9))
+
+
+def test_per_event_metrics_use_measured_event_stage_or_derive_it():
+    from tools.baseline import per_event
+
+    def run(wall, events, **stages):
+        return {"ok": True, "events": events, "wall_seconds": wall, "stage_seconds": stages}
+
+    old = run(100.0, 4, collect_article_pipeline=70.0, group_articles_by_event=5.0, event_resolution=5.0,
+              event_summary=30.0, match_keywords_to_event=10.0)  # summed thread time: not wall
+    new = run(100.0, 10, collect_article_pipeline=70.0, process_events=12.0)
+    result = per_event([old, new])
+    assert result["seconds_per_event"]["min"] == 10.0 and result["seconds_per_event"]["max"] == 25.0
+    assert result["event_stage_seconds"]["max"] == 20.0  # derived: 100 - 70 - 5 - 5
+    assert result["event_stage_seconds_per_event"]["min"] == 1.2  # measured: 12 / 10
