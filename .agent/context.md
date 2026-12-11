@@ -51,11 +51,17 @@ Claude stops and asks before any change that would break one of these.
 
 > TODO (owner): fill in from real runs. Do not estimate. Use `uv run baseline record` once, then `uv run baseline run --sample <name> --runs 3`; copy the means from the printed summary and cite the result file in `apps/back/baselines/results/`.
 
+Baseline B0: 2026-12-11, commit `8fe766a` (pipeline code equal to `main` `ab6a238` apart from unused-import removal). Sample `daily-2026-12-11` (the DAG's 3 queries, `pd`, 44 articles, 27 with full text, sha256 `cd5bbc85…`), 3 runs. Agents `deepseek`/`deepseek-flash`, temperature 1 (prompts: grouping v1.0.0, resolution v1.1.1, summary v1.0.0, keywords v1.0.0). Judgers `ollama`/`gemma4:e4b`, all v3.0.0. Result file: `apps/back/baselines/results/20261211T052838Z-daily-2026-12-11.json`.
+
 | Metric | Value | Measured on (date, models, prompt versions) |
 |---|---|---|
-| Article grouping judger `overall_score` (mean) | | |
-| Event resolution judger `overall_score` (mean) | | |
-| Event summary judger `overall_score` (mean) | | |
-| Keyword matching judger `overall_score` (mean) | | |
-| Mean `total_attempts` per agent call | | |
-| `/v1/events:build` latency for the DAG's daily request | | |
+| Article grouping judger `overall_score` (mean) | 0.93 (n=3) | B0 |
+| Event resolution judger `overall_score` (mean) | 0.922 (n=16) | B0 |
+| Event summary judger `overall_score` (mean) | 0.889 (n=13) | B0 |
+| Keyword matching judger `overall_score` (mean) | 0.835 (n=13) | B0 |
+| Mean `total_attempts` per agent call | 1.0 for every step | B0 |
+| Pipeline latency, replayed sample (search/fetch not included) | mean 377 s (370–386); collect stage 344 s, LLM stages 32 s | B0 |
+| Events per run | mean 4.3 (2–8) | B0 |
+| Tokens per run (in / out) | grouping 4,084 / 1,094; resolution 14,766 / 889; summary 22,417 / 1,739; keywords 5,299 / 1,021 | B0 |
+| Failure rate | 0 of 3 runs, 0 judger failures | B0 |
+| Live `/v1/events:build` latency for the DAG's request | not measured: live search results vary. Recording the sample's search + fetch alone took ~9 min. | |
