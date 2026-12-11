@@ -28,3 +28,24 @@ Entry format:
 - **Decision:** the owner adopted all five as hard constraints: no UUIDs sent to LLMs (short refs only); existing prompt version files are never edited; judger scoring never blocks the `/v1/events:build` response; the endpoint's request and response shapes stay compatible with the Airflow DAG; settings load from `apps/back/.env` with per-step model settings falling back to the global `AGENT_*` / `JUDGER_*`.
 - **Alternatives:** adopting only some of them, or leaving the list empty.
 - **Consequences:** Claude stops and asks before any change that would break one of these.
+
+## 2026-12-11: Test strategy for the rebuild
+
+- **Context:** the rebuild plan (`.agent/plans/2026-12-11-rebuild-optimize.md`) refactors most of the backend, which had no tests.
+- **Decision:** pytest with three layers. `tests/unit` needs no network or DB. `tests/db` and `tests/pipeline` use a fresh pgvector database per test (testcontainers, same image as production). The pipeline runs for real with search, fetch, embeddings, tokenizer and LLMs faked at the seams it imports; the fake LLM answers from the real prompt input. Tests are labelled `characterization` (current behaviour to preserve, never a known bug) or `target` (corrected behaviour, written failing before the fix). Hard constraints get guard tests (prompt-file hash manifest, settings fallbacks, no DB UUIDs in LLM messages, judgers only queued). Ruff starts on a narrow rule set (`E4,E7,E9,F,B`).
+- **Alternatives:** mocking the DB layer (misses the SQL and pgvector behaviour where most bugs live); a shared docker-compose test DB (state leaks between tests); recorded LLM cassettes (break whenever a prompt or input format changes).
+- **Consequences:** DB and pipeline tests need Docker; without it they skip. Adding a prompt version means adding its hash to `tests/unit/prompt_hashes.json`. The fakes patch module-level names, so moving those imports in a refactor means updating the tests that patch them.
+
+## 2026-12-11: Versioned SQL migrations on top of a frozen init.sql
+
+- **Context:** schema fixes (ltree cascade trigger, new indexes, a jobs table) must reach the existing database, which was built once from `init.sql`.
+- **Decision:** `init.sql` stays the frozen base schema. Changes are `sql/migrations/NNN_*.sql`, applied once each in name order by `uv run migrate` (`app/db/migrate.py`), each in its own transaction, recorded in `schema_migrations`. A fresh database is `init.sql` + all migrations; tests build databases the same way.
+- **Alternatives:** editing `init.sql` (never reaches existing databases); Alembic (adds SQLAlchemy only for migrations, which the code does not otherwise use).
+- **Consequences:** `uv run migrate` is part of first-run setup and of every deploy that adds a migration. Applied migrations are never edited.
+
+## 2026-12-11: Baseline measurements by replaying a recorded sample
+
+- **Context:** the plan requires a reproducible baseline before Phase 1, but live search results change daily, so two live runs are not comparable.
+- **Decision:** `uv run baseline record` saves one search + fetch result set (absolute dates, full article text). `uv run baseline run` replays it through the real pipeline with live LLMs, the real embedding model and Langfuse, into a `tellme_baseline` database rebuilt before every run (init.sql + migrations + keywords copied from the main DB). It records latency per stage, tokens and attempts per agent step, failures and judger scores over N runs. Samples are git-ignored because they hold third-party article text; result files (metrics only) are committed and cite the sample's sha256.
+- **Alternatives:** live runs on the daily DAG request (not reproducible); committing samples (redistributes article text).
+- **Consequences:** a baseline is comparable only to runs on the same sample, which must be kept locally. LLM output still varies, so results are distributions. The harness patches module-level names in the pipeline, so Phase 2 refactors must keep it working (it has its own test).

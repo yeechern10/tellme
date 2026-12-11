@@ -30,16 +30,27 @@ Run these from `apps/back`:
 ```sh
 uv sync                                   # install deps
 uv run tellme                             # dev server on :8000 with reload (app.main:main)
+uv run migrate                            # apply pending sql/migrations/*.sql (--status to list)
 uv run init-keywords                      # create and seed the keywords table (IPTC topics + embeddings)
+uv run ruff check app tests tools         # lint
+uv run pytest                             # all tests; DB tests start pgvector via testcontainers (needs Docker)
+uv run pytest tests/unit                  # fast tests only, no Docker
+uv run pytest tests/pipeline/test_pipeline_characterization.py::test_second_run_attaches_new_article_to_existing_event
+uv run baseline record|run ...            # reproducible quality/latency baseline (tools/baseline.py docstring)
 uv run test-event-api --num 20            # smoke test: POSTs random leaf keywords to a running server
 docker compose up -d                      # pgvector Postgres (runs sql/init.sql on first start) + API container
 ```
 
 Airflow, from `apps/dags`: `docker compose up -d`. The UI is at 127.0.0.1:8080. It reaches the API at `host.docker.internal:8000`.
 
-First-run order: `docker compose up -d` (Postgres) → `uv run init-keywords` (keyword matching needs the seeded table) → `uv run tellme`. A pipeline run also needs the configured LLM endpoints (e.g. a local Ollama for judgers) and Langfuse to be reachable.
+First-run order: `docker compose up -d` (Postgres) → `uv run migrate` → `uv run init-keywords` (keyword matching needs the seeded table) → `uv run tellme`. A pipeline run also needs the configured LLM endpoints (e.g. a local Ollama for judgers) and Langfuse to be reachable.
 
-There is no unit test suite, linter config, or CI. `test/` only has the HTTP smoke script and notebooks. The smallest end-to-end check is `uv run test-event-api --num 1`, or one request by hand:
+**Tests** (`apps/back/tests/`, CI in `.github/workflows/backend-ci.yml`):
+- `unit/`: no network, no DB. Includes the hard-constraint guards: `test_prompt_versions.py` fails if an existing prompt file changes (new version files must be added to `unit/prompt_hashes.json`), and `test_config.py` checks the settings fallbacks.
+- `db/`, `pipeline/`: a fresh pgvector database per test (`tests/db_fixtures.py`, built from `init.sql` + migrations). `pipeline/fakes.py` fakes search, fetch, embeddings, tokenizer and LLMs at the seams the pipeline imports (`get_llm_client` is patched in each step module). The fake LLM answers from the real prompt input and records every message.
+- Markers: `characterization` records current behaviour that refactors must keep (never a known bug); `target` describes corrected behaviour and is written failing before the fix; `db` needs Docker.
+
+The smallest end-to-end check against a running server is `uv run test-event-api --num 1`, or one request by hand:
 
 ```sh
 curl -X POST http://localhost:8000/v1/events:build -H "Content-Type: application/json" \
@@ -61,7 +72,7 @@ Every build calls paid search and LLM APIs and writes to the DB. Don't repeat ru
 **Request flow:** `POST /v1/events:build` (`app/api/v1/events.py`, body `EventRequest`: `query_list`, `time_range` of pd/pw/pm/py, `language`) calls `app/core/pipeline.py:article_event_pipeline`. The call is synchronous and runs for a long time; the DAG allows a 900 s timeout. The embedding model (`BAAI/bge-m3`) and the tokenizer are loaded once in the FastAPI lifespan and passed in through `request.app.state`.
 
 **Pipeline stages** (`article_event_pipeline`):
-1. `packages/collect_news.collect_article_pipeline`: search, dedupe, fetch full text (trafilatura, cloudscraper, selenium, playwright), embed, and persist the articles.
+1. `packages/collect_news.collect_article_pipeline`: search, dedupe, fetch full text (cloudscraper + trafilatura; selenium and playwright are installed but unused), embed, and persist the articles.
 2. Look up DB context. For each article, find existing linked events (`db/retrieve.get_article_event`) and pgvector-similar articles (`get_similar_articles`).
 3. `llm/detect_event.group_articles_by_event`: an LLM groups the new articles into candidate events and marks non-event or uncertain articles.
 4. `event_resolution` (per group): an LLM decides whether to attach the group to an existing event (a similar-article event or one from the same batch) or create a new one.

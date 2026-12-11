@@ -47,11 +47,12 @@ dev = [
 [project.scripts]
 init-keywords = "app.db.init_keywords_table:main"
 migrate = "app.db.migrate:main"
+baseline = "tools.baseline:main"
 tellme = "app.main:main"
 test-event-api = "tests.smoke_event_api:main"
 
 [tool.setuptools.packages.find]
-include = ["app*", "tests*"]
+include = ["app*", "tests*", "tools*"]
 exclude = ["logs*", "db*"]
 
 [build-system]
