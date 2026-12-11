@@ -14,6 +14,7 @@ from ..db.retrieve import get_event_keywords, get_event_similar_keywords
 from ..domain import Event, Keyword
 from ..packages import get_logger
 from .agent_runner import AgentStep, run_agent, to_json
+from .refs import RefMap
 
 
 @observe(name="match_keywords_to_event")
@@ -21,6 +22,7 @@ def match_keywords_to_event(
     event_id: UUID | str,
     event_dict: dict[UUID | str, Event],
     keywords_dict: dict[UUID, Keyword],
+    event_ref: str,
     step: AgentStep,
     background_tasks: Optional[BackgroundTasks] = None,
     logger: Optional[Logger] = None,
@@ -33,7 +35,7 @@ def match_keywords_to_event(
         logger.error(f"Event with ID {event_id} not found in event_dict.")
         return None
     if event.id is None:
-        logger.warning(f"Event {event.ref_id} was not stored; skipping keyword matching.")
+        logger.warning(f"Event {event_ref} was not stored; skipping keyword matching.")
         return None
 
     with connect_to_postgres() as conn:
@@ -59,16 +61,9 @@ def match_keywords_to_event(
     related_keyword_ids = related_keyword_ids or []
     keyword_ids = set(related_keyword_ids) | set(similar_keyword_ids or [])
     
-    # assign reference IDs to keywords and create a mapping from reference ID to keyword ID
-    keyword_ref_id_map = {}
-    for i , keyword_id in enumerate(keyword_ids):
-        ref = f"K_{i+1}"
-        keyword = keywords_dict.get(keyword_id)
-        keyword.ref_id = ref  # Assign a reference ID to each keyword
-        keyword_ref_id_map[ref] = keyword_id  # Map keyword ID to reference ID
-    
-    if logger:
-        logger.debug(f"Event {event.id} has keyworeds {keyword_ref_id_map.keys()}.")
+    keyword_refs: RefMap[UUID] = RefMap("K")  # refs for this prompt only
+    for keyword_id in keyword_ids:
+        keyword_refs.add(keyword_id)
 
     content = {
         "event":{
@@ -82,7 +77,7 @@ def match_keywords_to_event(
         keyword = keywords_dict.get(keyword_id)
         if keyword:
             content["candidate_keywords"].append({
-                "keyword_ref": keyword.ref_id,
+                "keyword_ref": keyword_refs.ref(keyword_id),
                 "label": keyword.label,
                 "definition": keyword.definition,
                 "path": keyword.path_str,
@@ -91,7 +86,7 @@ def match_keywords_to_event(
     if logger:
         logger.info(f"Matching keywords for event {event.id} with {len(keyword_ids)} candidate keywords.")
     
-    validated = run_agent(step, to_json(content), score_ref=event.ref_id, background_tasks=background_tasks,
+    validated = run_agent(step, to_json(content), score_ref=event_ref, background_tasks=background_tasks,
                           logger=logger)
 
     results = validated.model_dump().get("keyword_matches", [])
@@ -106,12 +101,10 @@ def match_keywords_to_event(
     ):
         cursor = conn.cursor(row_factory=dict_row)
         for result in results:
-            ref_id = result.get("keyword_ref")
-            if ref_id not in keyword_ref_id_map:
-                logger.warning(f"LLM returned unknown keyword ref {ref_id!r} for event {event.ref_id}; ignoring it.")
+            keyword_id = keyword_refs.id(result.get("keyword_ref"))
+            if keyword_id is None:
+                logger.warning(f"LLM returned unknown keyword ref {result.get('keyword_ref')!r} for event {event_ref}; ignoring it.")
                 continue
-            
-            keyword_id = keyword_ref_id_map[ref_id]
 
             event.keywords[keyword_id] = (keywords_dict[keyword_id], result.get("relevance_score", 0.0))
             

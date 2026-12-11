@@ -97,6 +97,8 @@ Each fix gets a failing test first:
 
 ## Phase 2: structural refactor (behaviour-preserving, guarded by Phase 0 tests)
 
+> Status 2026-12-11: done (`d92f3cf`, `47f62d1` and the RefMap/PipelineState commit). Characterization and target tests unchanged and green. Deferred: `print` calls in `migrate` and `baseline` are CLI output and stay.
+
 - **`app/llm/agent_runner.py`.** `AgentStepConfig` is built once per step from settings by prefix (reuse the prefix list in `config._apply_config_fallbacks`). `run_agent(step, schema, user_content, background_tasks) -> (validated, attempts)` does:
   - prompt load
   - cached client

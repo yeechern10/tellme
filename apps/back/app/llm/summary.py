@@ -124,6 +124,7 @@ def event_summary(
     event_id: UUID | str,
     event_dict: dict[UUID | str, Event],
     articles_dict: dict[UUID, Article],
+    event_ref: str,
     step: AgentStep,
     tokenizer: Optional[TokenizerWrapper] = None,
     embedding_model: Optional[HuggingFaceEmbeddings] = None,
@@ -170,7 +171,7 @@ def event_summary(
 
     if not contents:
         if logger:
-            logger.warning(f"Event {event.ref_id} has no article text to summarize.")
+            logger.warning(f"Event {event_ref} has no article text to summarize.")
         if event.id is None:
             return None  # never store an event without a summary
         with (connect_to_postgres() as conn, conn.transaction()):
@@ -183,7 +184,7 @@ def event_summary(
         validated = run_agent(
             step,
             to_json({"event": event_input(), "articles": content_batch}),
-            score_ref=f"{event.ref_id}-{batch_index}",
+            score_ref=f"{event_ref}-{batch_index}",
             background_tasks=background_tasks,
             logger=logger,
         )
@@ -191,7 +192,7 @@ def event_summary(
         event.confidence_score = validated.confidence_score
         event.importance_score = validated.importance_score
         if logger:
-            logger.debug(f"Event {event.ref_id} summary after batch {batch_index}/{len(contents)}: {validated.summary}")
+            logger.debug(f"Event {event_ref} summary after batch {batch_index}/{len(contents)}: {validated.summary}")
 
     _attach_new_articles(event, new_article_ids, articles_dict)
     event.published_at_range_start, event.published_at_range_end = get_published_at_range(

@@ -37,7 +37,6 @@ class Keyword:
     parent_source_id: Optional[str] = Field(None, description="The parent source ID of the keyword")
     children: set[UUID] = Field(default_factory=set, description="The children UUIDs of the keyword")
     children_source_ids: Optional[list[str]] = Field(None, description="The children source IDs of the keyword")
-    ref_id: Optional[str] = Field(None, description="The reference ID of the keyword, e.g. 'K_1', 'K_2'")
     path_str: Optional[str] = Field(None, description="The hierarchical path of the keyword in human-readable format, e.g. 'Parent > Child > Subchild'")
     
 @dataclass(slots=True, config=ConfigDict(extra="ignore"))  # Ignore extra fields not defined in the model
@@ -63,7 +62,6 @@ class Article:
     event_ids: set[UUID] = Field(default_factory=set, description="The UUIDs of the events associated with the article")
     discarded: bool = Field(False, description="Whether the article has been discarded during event detection")
     discarded_reason: Optional[str] = Field(None, description="The reason why the article was discarded during event detection")
-    ref_id: Optional[str] = Field(None, description="The reference ID of the article, e.g. 'A_1', 'A_2'")
     similar_article_ids: set[UUID] = Field(default_factory=set, description="The UUIDs of the similar articles associated with the article")
 
 
@@ -85,7 +83,6 @@ class Event:
     embedded: bool = Field(False, description="Whether the event has been embedded")
     article_ids: set[UUID] = Field(default_factory=set, description="The UUIDs of the articles associated with the event")
     articles: dict[UUID, Article] = Field(default_factory=dict, description="The articles associated with the event")
-    ref_id: Optional[str] = Field(None, description="The reference ID of the event, e.g. 'E_1', 'E_2'")
     new_article_ids: set[UUID] = Field(default_factory=set, description="The UUIDs of the new articles assigned to the event")
     keywords: dict[UUID, tuple[Keyword, float]] = Field(default_factory=dict, description="The keywords associated with the event and their relevance scores")
     

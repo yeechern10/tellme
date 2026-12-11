@@ -9,12 +9,14 @@ from langfuse import observe
 
 from ..domain import Article
 from .agent_runner import AgentStep, run_agent, to_json
+from .refs import RefMap
 
 
 @observe(name="group_articles_by_event")
 def group_articles_by_event(
     to_process_article_ids: set[UUID],
     articles_dict: dict[UUID, Article],
+    article_refs: RefMap[UUID],
     step: AgentStep,
     background_tasks: Optional[BackgroundTasks] = None,
     logger: Optional[Logger] = None,
@@ -27,7 +29,7 @@ def group_articles_by_event(
                 logger.error(f"Article with ID {article_id} not found in articles_dict.")
             continue
         article_list.append({
-            "article_ref": article.ref_id,
+            "article_ref": article_refs.ref(article_id),
             "title": article.title,
             "source_name": article.source,
             "published_at": article.published_at,

@@ -65,3 +65,16 @@ Entry format:
   - Re-parenting a keyword now moves its descendants (migration `001`).
 - **Alternatives:** keep returning `None` and check it at every call site (the cause of the original crashes); a new summary prompt version (not needed, the prompt already documents the JSON).
 - **Consequences:** behaviour that changed is listed in the target tests. Agent inputs for the summary step differ from B0 (JSON instead of plain text), and existing events now receive their current summary, so B0 judger scores for summaries are not directly comparable after Phase 1. The real database needs `uv run migrate` for migration `001`.
+
+## 2026-12-11: Phase 2 structure: agent runner, step modules, pipeline state and ref maps
+
+- **Context:** the agent call pattern was copied four times (about 70 lines each, plus 16 settings arguments per call), `detect_event.py` held three steps and the tokenizer, and refs were attributes on shared domain objects.
+- **Decision:**
+  - `llm/agent_runner.py` holds the agent call pattern (`run_agent`) and the per-step settings (`AgentStep`, `PipelineSteps.from_settings`).
+  - One module per step: `grouping.py`, `resolution.py`, `summary.py`, `match_keyword.py`; plus `tokenizer.py`.
+  - The pipeline is a sequence of stage functions over a `PipelineState`.
+  - Refs live in `RefMap`s owned by the run (articles, events) or by one prompt (keywords).
+  - Judger scores carry the same `score_ref` as attempt scores, so every agent call keeps its own Langfuse scores.
+  - The baseline harness reads the judger name from score metadata.
+- **Alternatives:** a class per step (more structure than four small functions need); keeping refs on entities (two events or runs sharing a keyword object could overwrite each other's refs, which blocks the Phase 4 concurrency).
+- **Consequences:** tests and the baseline harness patch `app.llm.agent_runner` (`get_llm_client`, `get_client`, `get_structured_output_client`, `invoke_with_retries`). Agent inputs are unchanged, apart from attempt and judger score ids now carrying a ref.
