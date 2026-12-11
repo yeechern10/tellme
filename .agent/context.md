@@ -45,13 +45,13 @@ Claude stops and asks before any change that would break one of these.
 - Hard-constraint guards in tests: prompt-file hash manifest (`tests/unit/prompt_hashes.json`), settings fallbacks, no DB UUIDs in any LLM message, judgers queued but not run before the pipeline returns.
 - `apps/back/tests/smoke_event_api.py` (`uv run test-event-api --num N`): smoke test that POSTs random leaf keywords from the DB to a running server and prints the result.
 - `apps/back/tests/*.ipynb`, `notebook/langfuse.ipynb`: manual exploration.
-- Agent quality is measured by the background LLM judgers (Langfuse score `overall_score`) and by retry counts (`total_attempts`). `uv run baseline` (`apps/back/tools/baseline.py`) replays a recorded search/fetch sample with live LLMs into a throwaway `tellme_baseline` DB and writes metrics to `apps/back/baselines/results/`; samples stay local (`baselines/samples/`, git-ignored).
+- Agent quality is measured by the background LLM judgers (Langfuse score `overall_score`) and by retry counts (`total_attempts`). `uv run baseline` (`apps/back/tools/baseline.py`) replays a recorded search/fetch sample with live LLMs into a throwaway `tellme_baseline` DB and writes metrics to `apps/back/baselines/results/`; `uv run baseline compare <before.json> <after.json>` prints them side by side and stars changes outside the before run range; samples stay local (`baselines/samples/`, git-ignored).
 
 ## Current baselines
 
 > TODO (owner): fill in from real runs. Do not estimate. Use `uv run baseline record` once, then `uv run baseline run --sample <name> --runs 3`; copy the means from the printed summary and cite the result file in `apps/back/baselines/results/`.
 
-Baseline B0: 2026-12-11, commit `8fe766a` (pipeline code equal to `main` `ab6a238` apart from unused-import removal). Sample `daily-2026-12-11` (the DAG's 3 queries, `pd`, 44 articles, 27 with full text, sha256 `cd5bbc85…`), 3 runs. Agents `deepseek`/`deepseek-flash`, temperature 1 (prompts: grouping v1.0.0, resolution v1.1.1, summary v1.0.0, keywords v1.0.0). Judgers `ollama`/`gemma4:e4b`, all v3.0.0. Result file: `apps/back/baselines/results/20261211T052838Z-daily-2026-12-11.json`.
+Baseline B0: 2026-12-11, commit `8fe766a` (pipeline code equal to `main` `ab6a238` apart from unused-import removal). Sample `daily-2026-12-11` (the DAG's 3 queries, `pd`, 44 articles, 27 with full text, sha256 `cd5bbc85…`), 3 runs. Agents `deepseek`/`deepseek-flash`, temperature 0.2 from `.env` (code default 1; prompts: grouping v1.0.0, resolution v1.1.1, summary v1.0.0, keywords v1.0.0). Judgers `ollama`/`gemma4:e4b`, temperature 1, all v3.0.0. Result file: `apps/back/baselines/results/20261211T052838Z-daily-2026-12-11.json`.
 
 | Metric | Value | Measured on (date, models, prompt versions) |
 |---|---|---|

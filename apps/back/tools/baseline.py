@@ -10,6 +10,10 @@
       from the main DB), so every run starts from the same state. Judgers run after each pipeline run.
       Writes baselines/results/<timestamp>-<sample>.json and prints a summary table.
 
+  uv run baseline compare baselines/results/<before>.json baselines/results/<after>.json
+      Side-by-side means and ranges for latency, tokens, attempts and judger scores, plus config changes.
+      A change is starred when the after mean falls outside the before run range.
+
 Search results and article text are fixed by the sample; LLM output still varies between runs, so read
 the judger scores and token counts as distributions over --runs.
 """
@@ -343,6 +347,72 @@ def print_summary(result: dict) -> None:
     print(f"Judger failures: {agg['judger_failures']}")
 
 
+# ---------------------------------------------------------------- before / after comparison
+
+def _config_changes(before: dict, after: dict, prefix: str = "") -> list[tuple[str, object, object]]:
+    changes = []
+    for key in sorted(set(before) | set(after)):
+        b, a = before.get(key), after.get(key)
+        if isinstance(b, dict) and isinstance(a, dict):
+            changes += _config_changes(b, a, f"{prefix}{key}.")
+        elif b != a:
+            changes.append((f"{prefix}{key}", b, a))
+    return changes
+
+
+def comparison_rows(before: dict, after: dict) -> list[tuple[str, dict | None, dict | None]]:
+    """(metric, before distribution, after distribution) for every metric in either aggregate."""
+    b, a = before["aggregate"], after["aggregate"]
+    rows = [("latency s (wall)", b["wall_seconds"], a["wall_seconds"])]
+    for stage in sorted(set(b["stage_seconds"]) | set(a["stage_seconds"])):
+        rows.append((f"latency s: {stage}", b["stage_seconds"].get(stage), a["stage_seconds"].get(stage)))
+    rows.append(("events per run", b["events_per_run"], a["events_per_run"]))
+    for step in sorted(set(b["steps"]) | set(a["steps"])):
+        bs, as_ = b["steps"].get(step, {}), a["steps"].get(step, {})
+        for key, label in (("input_tokens_per_run", "in tokens/run"), ("output_tokens_per_run", "out tokens/run"),
+                           ("attempts_per_call", "attempts/call")):
+            rows.append((f"{step}: {label}", bs.get(key), as_.get(key)))
+    for judger in sorted(set(b["judger_overall_score"]) | set(a["judger_overall_score"])):
+        rows.append((f"{judger}: score", b["judger_overall_score"].get(judger),
+                     a["judger_overall_score"].get(judger)))
+    return rows
+
+
+def overlaps(before: dict | None, after: dict | None) -> bool:
+    """True when the after mean lies inside the before min..max: a change of that size is run-to-run noise."""
+    return bool(before and after) and before["min"] <= after["mean"] <= before["max"]
+
+
+def compare_results(before: dict, after: dict) -> str:
+    out = []
+    if before["sample"]["sha256"] != after["sample"]["sha256"]:
+        out.append(f"WARNING: different samples ({before['sample']['name']} vs {after['sample']['name']}); "
+                   "the numbers are not comparable.")
+    for name, r in (("before", before), ("after", after)):
+        c = r["config"]
+        out.append(f"{name:6}: {r['measured_at'][:19]}  commit {str(c['git_commit'])[:7]}"
+                   f"{' (dirty)' if c['git_dirty'] else ''}  runs {r['aggregate']['runs']}  "
+                   f"failure rate {r['aggregate']['failure_rate']}  judger failures "
+                   f"{r['aggregate']['judger_failures']}")
+    changes = [c for c in _config_changes(before["config"], after["config"]) if c[0] not in ("git_commit", "git_dirty")]
+    out.append("Config changes: " + ("none" if not changes else ""))
+    out += [f"  {key}: {b} -> {a}" for key, b, a in changes]
+
+    def cell(d):
+        return f"{d['mean']:>10} ({d['min']}-{d['max']})" if d else f"{'-':>10}"
+
+    out.append(f"\n{'metric':52} {'before mean (range)':>28} {'after mean (range)':>28} {'change':>8}")
+    for metric, b, a in comparison_rows(before, after):
+        if b and a and b["mean"]:
+            pct = (a["mean"] - b["mean"]) / b["mean"] * 100
+            change = f"{pct:+.0f}%" + ("" if overlaps(b, a) else " *")
+        else:
+            change = ""
+        out.append(f"{metric:52} {cell(b):>28} {cell(a):>28} {change:>8}")
+    out.append("\n* after mean is outside the before range (more than run-to-run noise on this sample).")
+    return "\n".join(out)
+
+
 def run_baseline(sample_name: str, runs: int) -> Path:
     from langchain_huggingface import HuggingFaceEmbeddings
     from langfuse import get_client
@@ -408,9 +478,15 @@ def main() -> None:
     run = sub.add_parser("run", help="replay a sample through the pipeline with live LLMs")
     run.add_argument("--sample", required=True)
     run.add_argument("--runs", type=int, default=3)
+    cmp = sub.add_parser("compare", help="compare two result files (before, after)")
+    cmp.add_argument("before", type=Path)
+    cmp.add_argument("after", type=Path)
     args = parser.parse_args()
 
-    if args.command == "record":
+    if args.command == "compare":
+        load = lambda p: json.loads(p.read_text(encoding="utf-8"))  # noqa: E731
+        print(compare_results(load(args.before), load(args.after)))
+    elif args.command == "record":
         path = record_sample(args.name, args.query, args.time_range, args.language)
         sample = json.loads(path.read_text(encoding="utf-8"))
         with_content = sum(1 for r in sample["results"] if r["content"])

@@ -36,7 +36,7 @@ uv run ruff check app tests tools         # lint
 uv run pytest                             # all tests; DB tests start pgvector via testcontainers (needs Docker)
 uv run pytest tests/unit                  # fast tests only, no Docker
 uv run pytest tests/pipeline/test_pipeline_characterization.py::test_second_run_attaches_new_article_to_existing_event
-uv run baseline record|run ...            # reproducible quality/latency baseline (tools/baseline.py docstring)
+uv run baseline record|run|compare ...    # reproducible quality/latency baseline; compare = before/after table
 uv run test-event-api --num 20            # smoke test: POSTs random leaf keywords to a running server
 docker compose up -d                      # pgvector Postgres (runs sql/init.sql on first start) + API container
 ```

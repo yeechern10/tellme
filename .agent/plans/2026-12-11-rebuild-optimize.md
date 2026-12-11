@@ -188,7 +188,7 @@ Implement bounded concurrency against the Phase 3 execution model. Keep the API'
 - **Skip wasted LLM calls:** no keyword-matching call when there are 0 candidates; skip groups already linked.
 - **Grouping:** batch grouping input when articles exceed the context budget (the TODOs at pipeline.py:109/195).
 - **Uncertain articles:** resolve them (pipeline.py:251) in a follow-up call instead of silently dropping them. Any agent prompt change goes in a new version file with a CHANGELOG entry.
-- **Defaults:** temperature defaults `1` → step-appropriate values in config (agent 0.2–0.3, judger 0).
+- **Defaults:** code temperature defaults `1` → step-appropriate values in config (agent 0.2–0.3, judger 0). The owner's `.env` already sets agents to 0.2 (B0); judgers still run at 1.
 - **Measurement:** the owner fills `context.md` baselines from a run on `main` before Phase 1 and again after Phase 6, comparing judger `overall_score`, `total_attempts`, latency and tokens in Langfuse.
 
 ## Phase 7: containers
