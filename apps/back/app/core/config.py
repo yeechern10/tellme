@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "tellme_db"
+    DB_POOL_MAX_SIZE: int = 4  # API connection pool; one build uses one or two connections at a time
 
     # ---------- search ----------
     SEARCH_API: Literal["brave"] = "brave"  # only Brave is implemented (collect_news.collect_article_pipeline)

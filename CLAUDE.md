@@ -31,7 +31,7 @@ Run these from `apps/back`:
 uv sync                                   # install deps
 uv run tellme                             # dev server on :8000 with reload (app.main:main)
 uv run migrate                            # apply pending sql/migrations/*.sql (--status to list)
-uv run init-keywords                      # create and seed the keywords table (IPTC topics + embeddings)
+uv run init-keywords                      # sync the keywords table with the IPTC topics file (idempotent; embeds only new or changed topics)
 uv run ruff check app tests tools         # lint
 uv run pytest                             # all tests; DB tests start pgvector via testcontainers (needs Docker)
 uv run pytest tests/unit                  # fast tests only, no Docker
@@ -99,6 +99,6 @@ Output schemas are pydantic models in `app/llm/outputs/`.
 - An output schema in `app/llm/outputs/`.
 - An `AgentStep` in `PipelineSteps.from_settings` (`app/llm/agent_runner.py`), a step module in `app/llm/` that builds the input and calls `run_agent`, and the call in `article_event_pipeline`.
 
-**Database:** the schema is in `apps/back/sql/init.sql` and uses the pgvector and ltree extensions. Keywords are an IPTC topic tree stored as an ltree `path`. Schema changes go in `sql/migrations/` (see Commands). Connections are made with `db/connect_db.connect_to_postgres()` (plain psycopg; raises on failure). The insert, update and retrieve helpers in `app/db/` take a cursor or connection and raise on DB errors; insert helpers are upserts (`ON CONFLICT`) wrapped in `connection.transaction()`, which is a savepoint inside the caller's transaction, so one failed write does not abort the rest.
+**Database:** the schema is in `apps/back/sql/init.sql` and uses the pgvector and ltree extensions. Keywords are an IPTC topic tree stored as an ltree `path`. Schema changes go in `sql/migrations/` (see Commands). Connections come from `app/db/connect_db.py`: the API opens one `psycopg_pool.ConnectionPool` in the lifespan (`app.state.db`, size `DB_POOL_MAX_SIZE`) and passes it to the pipeline as `db`; CLI tools and tests use `DirectDatabase` (a fresh connection per unit of work). Each unit of work (storing the collected articles, loading context, marking discarded articles, each event's summary write, each event's keyword write) takes its own connection with `db.connection()` and commits or rolls back on its own; connections are never shared between threads. The pgvector adapter is registered on every connection. Read helpers in `db/retrieve.py` are batched (`= ANY(%s)`) and skip article text and embeddings for context-only articles; the similar-article search passes the query vector as a parameter so the HNSW index is used. The insert, update and retrieve helpers in `app/db/` take a cursor or connection and raise on DB errors; insert helpers are upserts (`ON CONFLICT`) wrapped in `connection.transaction()`, which is a savepoint inside the caller's transaction, so one failed write does not abort the rest.
 
 **Logging:** `packages/logger.get_logger(name)` writes to the console and to `apps/back/logs/<name>.log`.

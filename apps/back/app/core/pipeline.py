@@ -14,8 +14,8 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from psycopg.rows import dict_row
 from tqdm import tqdm
 
-from ..db.connect_db import connect_to_postgres
-from ..db.retrieve import get_article_event, get_event_keywords, get_similar_articles
+from ..db.connect_db import Database, DirectDatabase
+from ..db.retrieve import get_articles_events, get_event_keywords, get_similar_articles
 from ..db.update_record import mark_articles_discarded
 from ..domain import Article, Event, Keyword
 from ..llm.agent_runner import PipelineSteps
@@ -53,7 +53,7 @@ class PipelineState:
 
 
 def collect(state: PipelineState, settings: Settings, query_list: list[str], time_range: str, language: str,
-            embedding_model: Optional[HuggingFaceEmbeddings], logger: Logger) -> None:
+            embedding_model: Optional[HuggingFaceEmbeddings], db: Database, logger: Logger) -> None:
     """Stage 1: search, fetch, embed and store articles; give each a short ref."""
     articles = collect_article_pipeline(
         search_api=settings.SEARCH_API,
@@ -63,6 +63,7 @@ def collect(state: PipelineState, settings: Settings, query_list: list[str], tim
         language=language,
         embedding_model=embedding_model,
         logger=logger,
+        db=db,
     )
     state.articles.update(articles)
     state.to_process_ids = set(articles)
@@ -70,17 +71,18 @@ def collect(state: PipelineState, settings: Settings, query_list: list[str], tim
         state.article_refs.add(article_id)
 
 
-def load_context(state: PipelineState, logger: Logger) -> None:
+def load_context(state: PipelineState, db: Database, logger: Logger) -> None:
     """Stage 2: load the events the new articles (and their similar stored articles) already belong to."""
     logger.info("Collecting similar articles and related events from db.")
-    with connect_to_postgres() as conn:
+    with db.connection() as conn:
         cursor = conn.cursor(row_factory=dict_row)
-        for article_id in state.to_process_ids:
-            article = state.articles[article_id]
-            state.existing_event_ids.update(get_article_event(cursor, article, state.events, logger=logger))
-            for similar_id in get_similar_articles(cursor, article_id, state.articles, threshold=0.2, top_k=5,
-                                                   logger=logger) or []:
-                get_article_event(cursor, state.articles[similar_id], state.events, logger=logger)
+        new_articles = [state.articles[i] for i in state.to_process_ids]
+        state.existing_event_ids = get_articles_events(cursor, new_articles, state.events, logger=logger)
+        similar_ids = set()
+        for article_id in state.to_process_ids:  # one HNSW lookup per new article
+            similar_ids.update(get_similar_articles(cursor, article_id, state.articles, threshold=0.2, top_k=5,
+                                                    logger=logger))
+        get_articles_events(cursor, [state.articles[i] for i in similar_ids], state.events, logger=logger)
 
         # Existing events are returned even when their article group is skipped.
         # Load their keyword relationships so the API can serialize them fully.
@@ -93,7 +95,7 @@ def load_context(state: PipelineState, logger: Logger) -> None:
 
 
 def group(state: PipelineState, steps: PipelineSteps, background_tasks: Optional[BackgroundTasks],
-          logger: Logger) -> None:
+          db: Database, logger: Logger) -> None:
     """Stage 3: group the new articles into candidate events; persist the agent's non-event verdicts."""
     logger.info("Starting articles grouping...")
     result = group_articles_by_event(state.to_process_ids, articles_dict=state.articles,
@@ -107,7 +109,7 @@ def group(state: PipelineState, steps: PipelineSteps, background_tasks: Optional
             state.articles[article_id].discarded = True
             state.articles[article_id].discarded_reason = verdict.get("reason", "Unknown")
     if state.discarded_ids:
-        with connect_to_postgres() as conn:
+        with db.connection() as conn:
             mark_articles_discarded(conn, [state.articles[i] for i in state.discarded_ids], logger=logger)
 
     for event_group in result["event_groups"]:
@@ -183,24 +185,24 @@ def resolve(state: PipelineState, steps: PipelineSteps, background_tasks: Option
 
 def summarize(state: PipelineState, steps: PipelineSteps, tokenizer: TokenizerWrapper,
               embedding_model: Optional[HuggingFaceEmbeddings], background_tasks: Optional[BackgroundTasks],
-              logger: Logger) -> None:
+              db: Database, logger: Logger) -> None:
     """Stage 5: summarize new and updated events and store them."""
     logger.info("Starting event summary...")
     for event_id in tqdm(state.changed_event_ids, desc="Event Summary"):
         event_summary(event_id=event_id, event_dict=state.events, articles_dict=state.articles,
-                      event_ref=state.event_refs.ref(event_id), step=steps.summary,
+                      event_ref=state.event_refs.ref(event_id), step=steps.summary, db=db,
                       background_tasks=background_tasks, tokenizer=tokenizer, embedding_model=embedding_model,
                       logger=logger)
     logger.info("Event summary completed.")
 
 
 def tag(state: PipelineState, steps: PipelineSteps, background_tasks: Optional[BackgroundTasks],
-        logger: Logger) -> None:
+        db: Database, logger: Logger) -> None:
     """Stage 6: match IPTC keywords to the stored new and updated events."""
     logger.info("Starting keyword matching to events...")
     for event_id in tqdm(state.changed_event_ids, desc="Keyword Matching"):
         match_keywords_to_event(event_id=event_id, event_dict=state.events, keywords_dict=state.keywords,
-                                event_ref=state.event_refs.ref(event_id), step=steps.keywords,
+                                event_ref=state.event_refs.ref(event_id), step=steps.keywords, db=db,
                                 background_tasks=background_tasks, logger=logger)
     logger.info("Keyword matching to events completed.")
 
@@ -234,7 +236,9 @@ def article_event_pipeline(
     tokenizer: Optional[TokenizerWrapper] = None,
     embedding_model: Optional[HuggingFaceEmbeddings] = None,
     logger: Optional[Logger] = None,
+    db: Optional[Database] = None,
 ) -> list[Event]:
+    """Run one build. `db` is the API's connection pool; without one, each unit of work opens a connection."""
     if logger is None:
         logger = get_logger(__name__, log_level=settings.LOG_LEVEL)
     logger.info("Pipeline started.")
@@ -243,16 +247,17 @@ def article_event_pipeline(
     if not tokenizer:
         tokenizer = TokenizerWrapper(settings.EVENT_SUMMARY_AGENT_MODEL, settings.EVENT_SUMMARY_AGENT_SOURCE, logger)
     state = PipelineState()
+    db = db or DirectDatabase()
 
-    collect(state, settings, query_list, time_range, language, embedding_model, logger)
+    collect(state, settings, query_list, time_range, language, embedding_model, db, logger)
     if not state.to_process_ids:
         logger.warning("No articles retrieved from the search API.")
         return []
-    load_context(state, logger)
-    group(state, steps, background_tasks, logger)
+    load_context(state, db, logger)
+    group(state, steps, background_tasks, db, logger)
     resolve(state, steps, background_tasks, logger)
-    summarize(state, steps, tokenizer, embedding_model, background_tasks, logger)
-    tag(state, steps, background_tasks, logger)
+    summarize(state, steps, tokenizer, embedding_model, background_tasks, db, logger)
+    tag(state, steps, background_tasks, db, logger)
 
     events = output(state, logger)
     logger.info(f"Pipeline completed. {len(events)} events generated.")

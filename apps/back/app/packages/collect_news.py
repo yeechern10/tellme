@@ -11,7 +11,7 @@ from ..db.update_record import update_articles_record
 from ..llm.embedding import embedding_articles
 from .logger import get_logger
 from ..domain import Article
-from ..db.connect_db import connect_to_postgres
+from ..db.connect_db import Database, DirectDatabase
 from ..db.insert_record import insert_articles_record
 
 brave_search_country_type: TypeAlias = Literal['AR','AU','AT', 'BE','BR','CA','CL', 'DK', 'FI', 'FR', 'DE', 'GR', 'HK', 'IN', 'ID', 'IT', 'JP', 'KR', 'MY', 'MX', 'NL', 'NZ', 'NO', 'CN', 'PL', 'PT', 'PH', 'RU', 'SA', 'ZA', 'ES', 'SE', 'CH', 'TW', 'TR', 'GB', 'US', 'ALL']
@@ -239,7 +239,8 @@ def collect_article_pipeline(
     language='en',
     embedding_model: HuggingFaceEmbeddings = None,
     logger: Optional[Logger]=None,
-    search_limit=None):
+    search_limit=None,
+    db: Optional[Database] = None):
     if logger is None:
         logger = get_logger(__name__)
     logger.info(f"Starting article collection pipeline with search_api: {search_api}, time_range: {time_range}, language: {language}, search_limit: {search_limit}")
@@ -272,7 +273,7 @@ def collect_article_pipeline(
     to_update_articles = []
     
     logger.info(f"Starting to fetch content for {len(article_list)} articles.")
-    with connect_to_postgres() as conn:
+    with (db or DirectDatabase()).connection() as conn:
         for article in article_list:                
             returned_article, inserted = insert_articles_record(conn, article, logger)                
             if returned_article is None:

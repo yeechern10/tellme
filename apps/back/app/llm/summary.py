@@ -11,7 +11,7 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langfuse import observe
 from psycopg.rows import dict_row
 
-from ..db.connect_db import connect_to_postgres
+from ..db.connect_db import Database
 from ..db.insert_record import insert_event_article_relationships, insert_events_record
 from ..db.update_record import update_event_summary
 from ..domain import Article, Event
@@ -126,6 +126,7 @@ def event_summary(
     articles_dict: dict[UUID, Article],
     event_ref: str,
     step: AgentStep,
+    db: Database,
     tokenizer: Optional[TokenizerWrapper] = None,
     embedding_model: Optional[HuggingFaceEmbeddings] = None,
     background_tasks: Optional[BackgroundTasks] = None,
@@ -174,7 +175,7 @@ def event_summary(
             logger.warning(f"Event {event_ref} has no article text to summarize.")
         if event.id is None:
             return None  # never store an event without a summary
-        with (connect_to_postgres() as conn, conn.transaction()):
+        with db.connection() as conn, conn.transaction():
             insert_event_article_relationships(conn.cursor(row_factory=dict_row), event, logger=logger)
         _attach_new_articles(event, new_article_ids, articles_dict)
         return None
@@ -201,7 +202,7 @@ def event_summary(
     # Embedding event title and summary for future vector search
     embedding_event(event, embedding_model=embedding_model)
 
-    with (connect_to_postgres() as conn, conn.transaction()):
+    with db.connection() as conn, conn.transaction():
         cursor = conn.cursor(row_factory=dict_row)
         if not event.id:
             insert_events_record(cursor, event, logger=logger)

@@ -78,3 +78,17 @@ Entry format:
   - The baseline harness reads the judger name from score metadata.
 - **Alternatives:** a class per step (more structure than four small functions need); keeping refs on entities (two events or runs sharing a keyword object could overwrite each other's refs, which blocks the Phase 4 concurrency).
 - **Consequences:** tests and the baseline harness patch `app.llm.agent_runner` (`get_llm_client`, `get_client`, `get_structured_output_client`, `invoke_with_retries`). Agent inputs are unchanged, apart from attempt and judger score ids now carrying a ref.
+
+## 2026-12-11: Phase 3 execution model: one pool, one connection per unit of work
+
+- **Context:** every helper opened its own connection (`connect_to_postgres()` per event and per lookup), embeddings came back as text to parse, the similar-article search could not use the HNSW index, and lookups ran one query per row. Phase 4 adds concurrency, which needs a settled model first (plan, Phase 3).
+- **Decision:**
+  - The FastAPI lifespan opens one `psycopg_pool.ConnectionPool` (`DB_POOL_MAX_SIZE`, default 4: one build uses one connection at a time; Phase 4 sizes it to event concurrency + 2) and closes it on shutdown, which waits for checked-out connections. The pipeline takes it as `db`; without one it uses `DirectDatabase`, a fresh connection per unit of work (CLI tools, baseline harness, tests).
+  - Units of work, each on its own connection and transaction: storing the collected articles; loading context (read-only); marking discarded articles; each event's summary write; each event's keyword write. A failed event rolls back only its own writes; events already stored stay. Connections and cursors are never shared between threads.
+  - Shutdown: uvicorn stops taking requests, then the lifespan closes the pool and flushes Langfuse. A build still running when the process is killed loses only its uncommitted unit; judgers still queued are dropped (as before).
+  - The pgvector adapter is registered on every connection. Similar-article and keyword searches pass the query vector as a parameter, so `ORDER BY embedding <=> %s` can use the HNSW index (checked with EXPLAIN in a test).
+  - Event and keyword lookups are batched; keyword paths come from one ltree subquery; article text and embeddings are not loaded for context-only articles.
+  - Migration `002` adds an HNSW index on `keywords.embedding` and btree indexes on `articles(published_at)` and `articles(content_status)`.
+  - `init-keywords` is a sync: it embeds only new topics or topics whose embedding text changed, and writes only rows that differ.
+- **Alternatives:** an async driver and pool (the pipeline and LLM calls are synchronous; Phase 4 uses threads); one transaction for the whole build (one failed event would undo every other event); batching article inserts (one round-trip per article inside the fetch loop; fetching dominates that stage).
+- **Consequences:** the real database needs `uv run migrate` for migrations `001` and `002`. Code that writes to the DB takes a `db` (or a connection) instead of opening its own. Article vectors in memory may be `pgvector.Vector`, numpy arrays, lists or text; `Embedding` parsing accepts all of them.

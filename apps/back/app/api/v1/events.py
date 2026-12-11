@@ -60,7 +60,8 @@ async def build_events(
     background_tasks=background_tasks,
     tokenizer=request.app.state.tokenizer,
     embedding_model=request.app.state.embedding_model,
-    logger=logger
+    logger=logger,
+    db=request.app.state.db,
     )
     
     get_client().update_current_span(

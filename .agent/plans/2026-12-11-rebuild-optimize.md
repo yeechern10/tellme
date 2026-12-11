@@ -130,6 +130,8 @@ Each fix gets a failing test first:
 
 ## Phase 3: database layer and execution model
 
+> Status 2026-12-11: done (execution model in the decision log). Not done: batching article inserts (fetching dominates that loop). Migrations `001` and `002` not yet applied to the real database.
+
 Before implementation, document and agree on the resource/transaction model shared by the API, pipeline, worker threads, and background judgers. Judgers use no DB today; they share only LLM clients and the Langfuse client, so their part is shutdown: flush Langfuse and let queued judger tasks finish or drop them.
 - the FastAPI lifespan owns and closes the connection pool;
 - each job or unit of work checks out its own connection/transaction; connections and cursors are never shared across concurrent tasks;

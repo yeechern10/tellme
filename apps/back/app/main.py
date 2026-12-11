@@ -9,6 +9,7 @@ from .api.v1 import api_router
 from langfuse import get_client
 
 from .packages.observability import init_langfuse
+from .db.connect_db import open_pool
 from .llm.tokenizer import TokenizerWrapper
 
 logger = get_logger(__name__)
@@ -49,9 +50,13 @@ async def lifespan(app: FastAPI):
         logger=logger
     )
 
+    app.state.db = open_pool(settings)
+    logger.info("Database pool opened.")
+
     yield
 
     logger.info("Shutting down...")
+    app.state.db.close()  # waits for checked-out connections to be returned
     get_client().flush()  # send buffered traces and scores before the process exits
 
 

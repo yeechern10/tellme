@@ -11,7 +11,7 @@ How the system works (pipeline, agent pattern, prompts, DB) is in the root `CLAU
 | LLM orchestration | LangChain 1.x (`langchain-ollama`, `langchain-deepseek`, `langchain-openai`) |
 | Observability | Langfuse 5 (traces, attempt scores, judger scores) |
 | Embeddings | `BAAI/bge-m3` via `langchain-huggingface` (sentence-transformers) |
-| Database | Postgres 18 + pgvector 0.8.7 (`pgvector/pgvector:0.8.7-pg18-trixie`), ltree, psycopg 3 |
+| Database | Postgres 18 + pgvector 0.8.7 (`pgvector/pgvector:0.8.7-pg18-trixie`), ltree, psycopg 3 + `psycopg_pool` + `pgvector` (Python adapter) |
 | News search | Brave (`SEARCH_API=brave`; Serper is not implemented) |
 | Article fetching | cloudscraper + trafilatura |
 | Testing / lint | pytest, pytest-mock, testcontainers (pgvector), ruff; GitHub Actions |
@@ -33,7 +33,7 @@ Claude stops and asks before any change that would break one of these.
 ## Runtime
 
 - API: `uv run tellme` on `0.0.0.0:8000`, single worker, reload on. Container: `apps/back/docker/Dockerfile` (uv image, runs `uv sync --frozen` at start).
-- Postgres: port 5432, database `tellme_db`; schema from `apps/back/sql/init.sql` on first container start, then `uv run migrate` applies `sql/migrations/` (tracked in `schema_migrations`). Compose reads `POSTGRES_ADMIN` / `POSTGRES_ADMIN_PASSWORD`.
+- Postgres: port 5432, database `tellme_db`; schema from `apps/back/sql/init.sql` on first container start, then `uv run migrate` applies `sql/migrations/` (tracked in `schema_migrations`). The API holds a connection pool of up to `DB_POOL_MAX_SIZE` (default 4) connections, opened at startup (startup fails within 10 s if Postgres is unreachable). Compose reads `POSTGRES_ADMIN` / `POSTGRES_ADMIN_PASSWORD`.
 - Airflow: `apps/dags`, UI on `127.0.0.1:8080`. It calls the API at `TELLME_EVENTS_BUILD_URL` (default `http://host.docker.internal:8000/v1/events:build`) with a 900 s timeout and emails the result over SMTP (`TELLME_EMAIL_*`).
 - The embedding model and tokenizer load at API startup; the first start downloads them from Hugging Face.
 - Logs: `apps/back/logs/<logger>.log`.

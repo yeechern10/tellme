@@ -7,6 +7,10 @@ import json
 
 # This function is used to parse the embedding field from a string to a list of floats. It is used in the Pydantic models to ensure that the embedding field is always a list of floats, even if it is stored as a string in the database.
 def _parse_embedding(v: Any) -> Any:
+    if hasattr(v, "to_list"):  # pgvector.Vector from the pgvector adapter
+        return v.to_list()
+    if hasattr(v, "tolist"):  # numpy array
+        return v.tolist()
     if isinstance(v, str):
         try:
             return json.loads(v)

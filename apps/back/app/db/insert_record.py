@@ -2,10 +2,10 @@ from psycopg import Connection, Cursor
 from psycopg import errors
 from psycopg.rows import dict_row
 import uuid
-from typing import Literal, Optional
+from typing import Optional
 from logging import Logger
 
-from ..domain import Keyword, Article, Event
+from ..domain import Article, Event
 from .schema import TABLE_FIELDS
 from ..db.schema import TABLE_NAMES
 
@@ -13,47 +13,6 @@ from ..db.schema import TABLE_NAMES
 # SAVEPOINT, so a failed write rolls back only itself and the caller's transaction stays usable.
 
 
-def insert_keyword_record(
-    cursor: Cursor,
-    keyword_label: str, 
-    keyword_type: Literal["iptc_media_topic", "location", "custom"] | None = None,
-    keyword_source_id: Optional[str] = None, 
-    keyword_definition: Optional[str] = None, 
-    keyword_synonyms: Optional[list] = None, 
-    keyword_parent_id: Optional[uuid.UUID] = None,
-    keyword_embedding: list[float] = None, 
-    logger: Optional[Logger] = None
-    ) -> Optional[Keyword]:
-    """Insert a keyword, or return the stored one when its source_id already exists."""
-    returning_fields = ", ".join(TABLE_FIELDS['keywords'])
-    
-    try:
-        with cursor.connection.transaction():
-            cursor.execute(f"""
-                INSERT INTO {TABLE_NAMES['keywords']} 
-                (source_id, label, definition, parent_id, synonyms, keyword_type, embedding)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (source_id) DO UPDATE SET source_id = EXCLUDED.source_id
-                RETURNING {returning_fields}
-            """, (
-                keyword_source_id,
-                keyword_label,
-                keyword_definition,
-                keyword_parent_id,
-                keyword_synonyms,
-                keyword_type,
-                keyword_embedding
-            ))
-            result = cursor.fetchone()
-        if result:
-            result['embedded'] = True if result.pop('embedding') is not None else False
-            return Keyword(**result)
-        return None
-    except errors.IntegrityError as e:
-        if logger:
-            logger.error(f"Integrity error inserting keyword {keyword_source_id} {keyword_label}: {e.diag.message_detail}")
-        return None
-            
 def insert_event_keyword_relationship(
     cursor: Cursor,
     event_id: uuid.UUID,

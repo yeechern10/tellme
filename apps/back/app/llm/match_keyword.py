@@ -8,7 +8,7 @@ from fastapi import BackgroundTasks
 from langfuse import observe
 from psycopg.rows import dict_row
 
-from ..db.connect_db import connect_to_postgres
+from ..db.connect_db import Database
 from ..db.insert_record import insert_event_keyword_relationship
 from ..db.retrieve import get_event_keywords, get_event_similar_keywords
 from ..domain import Event, Keyword
@@ -24,6 +24,7 @@ def match_keywords_to_event(
     keywords_dict: dict[UUID, Keyword],
     event_ref: str,
     step: AgentStep,
+    db: Database,
     background_tasks: Optional[BackgroundTasks] = None,
     logger: Optional[Logger] = None,
 ):
@@ -38,7 +39,7 @@ def match_keywords_to_event(
         logger.warning(f"Event {event_ref} was not stored; skipping keyword matching.")
         return None
 
-    with connect_to_postgres() as conn:
+    with db.connection() as conn:
         cursor = conn.cursor(row_factory=dict_row)
         # get keywords related to the event
         related_keyword_ids = get_event_keywords(
@@ -95,10 +96,7 @@ def match_keywords_to_event(
             logger.warning(f"No keyword matches found for event {event.id}.")
         return None
     
-    with (
-        connect_to_postgres() as conn,
-        conn.transaction()
-    ):
+    with db.connection() as conn, conn.transaction():
         cursor = conn.cursor(row_factory=dict_row)
         for result in results:
             keyword_id = keyword_refs.id(result.get("keyword_ref"))

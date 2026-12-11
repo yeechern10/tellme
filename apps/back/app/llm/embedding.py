@@ -24,15 +24,6 @@ def keyword_dicts_to_text(keyword_dicts):
         keywords_texts.append(text)
     return keywords_texts
 
-def embedding_keywords(keyword_dicts, embedding_model:HuggingFaceEmbeddings) -> dict[UUID, dict]:
-    keywords_texts = keyword_dicts_to_text(keyword_dicts)
-    
-    doc_vectors = embedding_model.embed_documents(keywords_texts)
-    for i, keyword_id in enumerate(keyword_dicts.keys()):
-        keyword_dicts[keyword_id]["embedding"] = doc_vectors[i]
-    
-    return keyword_dicts
-
 def article_title_content_to_text(article: Article):
     if article.content:
         text = f"Title: {article.title}\nContent: {article.content}\n"
