@@ -9,28 +9,6 @@ from ..db.connect_db import connect_to_postgres
 from ..db.insert_record import insert_keyword_record
 from ..core.paths import KEYWORDS_DATA_PATH
 
-def init_keywords_table():
-    with connect_to_postgres() as conn:
-        cursor = conn.cursor()
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS keywords (
-                id UUID PRIMARY KEY DEFAULT uuidv7(),
-                source_id TEXT UNIQUE,
-                label TEXT NOT NULL,
-                definition TEXT,
-                parent_id UUID REFERENCES keywords(id) ON DELETE SET NULL,
-                synonyms TEXT[],
-                keyword_type TEXT,
-                embedding vector(1024),
-                path ltree NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                last_updated TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-        """)
-        conn.commit()
-
-
-
 def insert_initial_keywords(embedding_model: HuggingFaceEmbeddings, logger=None):
     topics_file_path = KEYWORDS_DATA_PATH
     
@@ -78,7 +56,6 @@ def insert_initial_keywords(embedding_model: HuggingFaceEmbeddings, logger=None)
 
 def main():
     # changed to use .sql file for schema creation
-    # init_keywords_table()
     logger = get_logger("init_keywords_table")
     embedding_model = HuggingFaceEmbeddings(
         model_name=settings.EMBEDDING_MODEL,

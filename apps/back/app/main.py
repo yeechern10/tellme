@@ -6,7 +6,9 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from .core.config import settings
 from .packages import get_logger
 from .api.v1 import api_router
-from .packages.observability import get_langfuse_client
+from langfuse import get_client
+
+from .packages.observability import init_langfuse
 from .llm.detect_event import TokenizerWrapper
 
 logger = get_logger(__name__)
@@ -27,7 +29,7 @@ async def lifespan(app: FastAPI):
 
     logger.info("All required API keys are set. Initializing Langfuse...")
 
-    get_langfuse_client()  # registers the global client that get_client() returns
+    init_langfuse()  # registers the global client that get_client() returns
     
     logger.info("Langfuse client initialized. Loading HuggingFace embedding model...")
     
@@ -50,6 +52,7 @@ async def lifespan(app: FastAPI):
     yield
 
     logger.info("Shutting down...")
+    get_client().flush()  # send buffered traces and scores before the process exits
 
 
 def create_app() -> FastAPI:

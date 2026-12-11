@@ -1,7 +1,6 @@
 from psycopg import Cursor, Connection
 from psycopg import errors
 from psycopg.rows import dict_row
-import uuid
 from typing import Optional
 from logging import Logger
 
@@ -103,42 +102,6 @@ def update_event_summary(
         if logger:
             logger.error(f"Unexpected error occurred while updating event summary: {e}")
             
-def update_event_keywords(
-    cursor: Cursor,
-    event_id: uuid.UUID,
-    keyword_id: uuid.UUID,
-    relevance_score: float,
-    reason: Optional[str] = None,
-    logger: Optional[Logger]=None
-):
-    try:
-        cursor.execute(
-            f"""
-            UPDATE {TABLE_NAMES['event_keyword_relationships']} 
-            SET 
-                relevance_score = %s,
-                reason = %s,
-                last_updated = NOW()
-            WHERE event_id = %s AND keyword_id = %s
-            """,
-            (
-                relevance_score,
-                reason,
-                event_id,
-                keyword_id
-            )
-        )
-        if logger:
-            logger.info(f"Updated relevance score for event {event_id} and keyword {keyword_id}.")
-        
-    except errors.IntegrityError as e:
-        if logger:
-            logger.error(f"Error occurred while updating event keywords: {e}")
-    except Exception as e:
-        if logger:
-            logger.error(f"Unexpected error occurred while updating event keywords: {e}")
-
-
 def mark_articles_discarded(conn: Connection, articles: list[Article], logger: Optional[Logger] = None) -> None:
     """Persist the grouping agent's non-event verdicts, so later runs skip these articles."""
     with conn.transaction():

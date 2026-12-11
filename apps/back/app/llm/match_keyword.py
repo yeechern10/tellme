@@ -12,7 +12,7 @@ from ..packages import get_logger
 from ..domain import Event, Keyword
 from ..db.retrieve import get_event_keywords, get_event_similar_keywords
 from ..llm.prompts import get_prompt
-from ..llm.outputs import EventKeywordMatchingAgentResult, SimpleJudgerResult
+from ..llm.outputs import EventKeywordMatchingAgentResult
 from ..packages import get_llm_client, get_structured_output_client
 from ..llm.invoke import invoke_with_retries
 from ..llm.evaluation.llm_judger import score_agent_output
@@ -164,8 +164,6 @@ def match_keywords_to_event (
             trace_id=get_client().get_current_trace_id(),
             observation_id=get_client().get_current_observation_id(),
             judger_name="event_keyword_matching_judger",
-            # output_schema=EventKeywordMatchingJudgerResult,
-            output_schema=SimpleJudgerResult,
             model_name=judger_model_name,
             model_source=judger_model_source,
             api_key=judger_api_key,

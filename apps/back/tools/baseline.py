@@ -420,7 +420,7 @@ def run_baseline(sample_name: str, runs: int) -> Path:
     from app.core import config
     from app.llm.detect_event import TokenizerWrapper
     from app.packages import get_logger
-    from app.packages.observability import get_langfuse_client
+    from app.packages.observability import init_langfuse
 
     path = sample_path(sample_name)
     if not path.is_file():
@@ -428,7 +428,7 @@ def run_baseline(sample_name: str, runs: int) -> Path:
     sample = json.loads(path.read_text(encoding="utf-8"))
     settings = config.settings
     logger = get_logger("baseline")
-    get_langfuse_client()
+    init_langfuse()
     embedding_model = HuggingFaceEmbeddings(
         model_name=settings.EMBEDDING_MODEL,
         encode_kwargs={"normalize_embeddings": True, "batch_size": settings.EMBEDDING_BATCH_SIZE},

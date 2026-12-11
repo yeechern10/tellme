@@ -53,7 +53,6 @@ def score_agent_output(
     trace_id: str,
     observation_id: str,
     judger_name: str,
-    output_schema: type[T],
     model_name: str,
     model_source: str,
     judger_model_name: str,
@@ -64,10 +63,6 @@ def score_agent_output(
     api_key: str,
     logger=None,
 ):
-    # output_schema remains in the signature for compatibility with existing
-    # callers. Judgers now return a scalar score instead of structured output.
-    del output_schema
-
     llm_client = get_llm_client(
         model_source=judger_model_source,
         model_name=judger_model_name,

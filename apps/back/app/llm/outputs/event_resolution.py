@@ -32,39 +32,3 @@ class EventResolutionAgentResult(BaseModel):
         if not (self.match_candidate or self.create_new or self.uncertain_articles):
             raise ValueError("model returned an empty result; likely failed to process input")
         return self
-    
-class EventResolutionJudgerResult(BaseModel):
-    match_accuracy: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    create_accuracy: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    separation_quality: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    ambiguity_handling: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    uncertain_appropriateness: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    title_fidelity: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    evidence_fidelity: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0。")
-    summary: str = Field(default='null', description="One or two sentences on the most important issue, if any.")
-    
-    overall_score: float = Field(default=None, ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    
-    @model_validator(mode='after')
-    def compute_overall_score(cls, values):
-        # Compute the overall score as the average of all dimension scores
-        dimension_scores = [
-            values.get('match_accuracy'),
-            values.get('create_accuracy'),
-            values.get('separation_quality'),
-            values.get('ambiguity_handling'),
-            values.get('uncertain_appropriateness'),
-            values.get('title_fidelity'),
-            values.get('evidence_fidelity')
-        ]
-        
-        # Filter out None values in case any dimension score is missing
-        valid_scores = [score for score in dimension_scores if score is not None]
-        
-        if valid_scores:
-            overall_score = sum(valid_scores) / len(valid_scores)
-        else:
-            overall_score = None
-        
-        values['overall_score'] = overall_score
-        return values

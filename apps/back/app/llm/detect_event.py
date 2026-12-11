@@ -18,9 +18,9 @@ from ..db.insert_record import insert_events_record, insert_event_article_relati
 from ..domain import Article, Event
 from .prompts import get_prompt
 from .embedding import embedding_event
-from .outputs import EventGroupingAgentResult, EventResolutionAgentResult, EventSummaryAgentResult, SimpleJudgerResult
+from .outputs import EventGroupingAgentResult, EventResolutionAgentResult, EventSummaryAgentResult
 from .invoke import invoke_with_retries
-from ..packages import get_langfuse_client, get_langfuse_callback_for_current_span, get_llm_client, get_structured_output_client
+from ..packages import get_langfuse_callback_for_current_span, get_llm_client, get_structured_output_client
 from .evaluation.llm_judger import score_agent_output
 
 
@@ -125,11 +125,9 @@ def group_articles_by_event(
             agent_model_source=agent_model_source,
             agent_prompt_version=agent_prompt_version,
             agent_temperature=agent_temperature,
-            trace_id=get_langfuse_client().get_current_trace_id(),
-            observation_id=get_langfuse_client().get_current_observation_id(),
+            trace_id=get_client().get_current_trace_id(),
+            observation_id=get_client().get_current_observation_id(),
             judger_name="article_event_grouping_judger",
-            # output_schema=EventGroupingJudgerResult,
-            output_schema=SimpleJudgerResult,
             model_name=judger_model_name,
             model_source=judger_model_source,
             judger_model_name=judger_model_name,
@@ -246,15 +244,13 @@ def event_resolution(
             score_agent_output,
             agent_input=json.dumps(content, default=json_default),
             agent_output=validated.model_dump_json(),
-            trace_id=get_langfuse_client().get_current_trace_id(),
-            observation_id=get_langfuse_client().get_current_observation_id(),
+            trace_id=get_client().get_current_trace_id(),
+            observation_id=get_client().get_current_observation_id(),
             judger_name="event_resolution_judger",
             agent_model_name=agent_model_name,
             agent_model_source=agent_model_source,
             agent_prompt_version=agent_prompt_version,
             agent_temperature=agent_temperature,
-            # output_schema=EventResolutionJudgerResult,
-            output_schema=SimpleJudgerResult,
             model_name=judger_model_name,
             model_source=judger_model_source,
             judger_model_name=judger_model_name,
@@ -577,10 +573,9 @@ def event_summary(
                 agent_model_source=agent_model_source,
                 agent_prompt_version=agent_prompt_version,
                 agent_temperature=agent_temperature,
-                trace_id=get_langfuse_client().get_current_trace_id(),
-                observation_id=get_langfuse_client().get_current_observation_id(),
+                trace_id=get_client().get_current_trace_id(),
+                observation_id=get_client().get_current_observation_id(),
                 judger_name="event_summary_judger",
-                output_schema=SimpleJudgerResult,
                 model_name=judger_model_name,
                 model_source=judger_model_source,
                 judger_model_name=judger_model_name,

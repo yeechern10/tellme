@@ -44,7 +44,7 @@ def article_event_pipeline(
     ARTICLES_DICT : dict[UUID, Article] = {}
     EVENTS_DICT : dict[UUID, Event] = {}
     KEYWORDS_DICT : dict[UUID, Keyword] = {}
-    print('pipeline started')
+    logger.info("Pipeline started.")
     
     if not tokenizer:
         tokenizer = TokenizerWrapper(settings.EVENT_SUMMARY_AGENT_MODEL, settings.EVENT_SUMMARY_AGENT_SOURCE, logger)

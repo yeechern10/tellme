@@ -72,7 +72,7 @@ Every build calls paid search and LLM APIs and writes to the DB. Don't repeat ru
 **Request flow:** `POST /v1/events:build` (`app/api/v1/events.py`, body `EventRequest`: `query_list`, `time_range` of pd/pw/pm/py, `language`) calls `app/core/pipeline.py:article_event_pipeline`. The call is synchronous and runs for a long time; the DAG allows a 900 s timeout. The embedding model (`BAAI/bge-m3`) and the tokenizer are loaded once in the FastAPI lifespan and passed in through `request.app.state`.
 
 **Pipeline stages** (`article_event_pipeline`):
-1. `packages/collect_news.collect_article_pipeline`: search, dedupe, fetch full text (cloudscraper + trafilatura; selenium and playwright are installed but unused), embed, and persist the articles.
+1. `packages/collect_news.collect_article_pipeline`: search, dedupe, fetch full text (cloudscraper + trafilatura), embed, and persist the articles.
 2. Look up DB context. For each article, find existing linked events (`db/retrieve.get_article_event`) and pgvector-similar articles (`get_similar_articles`).
 3. `llm/detect_event.group_articles_by_event`: an LLM groups the new articles into candidate events and marks non-event or uncertain articles.
 4. `event_resolution` (per group): an LLM decides whether to attach the group to an existing event (a similar-article event or one from the same batch) or create a new one.

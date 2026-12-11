@@ -12,11 +12,11 @@ How the system works (pipeline, agent pattern, prompts, DB) is in the root `CLAU
 | Observability | Langfuse 5 (traces, attempt scores, judger scores) |
 | Embeddings | `BAAI/bge-m3` via `langchain-huggingface` (sentence-transformers) |
 | Database | Postgres 18 + pgvector 0.8.7 (`pgvector/pgvector:0.8.7-pg18-trixie`), ltree, psycopg 3 |
-| News search | Brave or Serper |
-| Article fetching | cloudscraper + trafilatura (selenium, playwright are dependencies but unused) |
+| News search | Brave (`SEARCH_API=brave`; Serper is not implemented) |
+| Article fetching | cloudscraper + trafilatura |
 | Testing / lint | pytest, pytest-mock, testcontainers (pgvector), ruff; GitHub Actions |
 | Scheduling | Apache Airflow 3.4.0 (LocalExecutor, own Postgres 16) |
-| UI | Gradio (`apps/web/gradio-ui`, scaffold only) |
+| UI | Gradio (`apps/web/gradio-ui`, its own uv project; scaffold only) |
 
 Default models: agents `deepseek` / `deepseek-flash`; judgers `ollama` / `gemma4:e4b`; chat agent `ollama` / `maternion/minicpm5:2b`.
 
