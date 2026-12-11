@@ -66,3 +66,16 @@ Baseline B0: 2026-12-11, commit `8fe766a` (pipeline code equal to `main` `ab6a23
 | Tokens per run (in / out) | grouping 4,084 / 1,094; resolution 14,766 / 889; summary 22,417 / 1,739; keywords 5,299 / 1,021 | B0 |
 | Failure rate | 0 of 3 runs, 0 judger failures | B0 |
 | Live `/v1/events:build` latency for the DAG's request | not measured: live search results vary. Recording the sample's search + fetch alone took ~9 min. | |
+
+Run B1: 2026-12-11, commit `72ebbb0` (after Phases 1–4), same sample, same models, temperatures and prompt versions as B0, 3 runs. Result file: `apps/back/baselines/results/20261211T121122Z-daily-2026-12-11.json`. Compared with `uv run baseline compare`:
+
+| Metric | B0 | B1 |
+|---|---|---|
+| Latency, replayed sample (wall) | 377 s (370–386) | 97 s (95–100) |
+| Collect stage (mostly embedding in a replay) | 344 s | 79 s |
+| Judger means: grouping / resolution / summary / keywords | 0.93 / 0.922 / 0.889 / 0.835 | 0.933 / 0.902 / 0.90 / 0.852 (all inside B0's run ranges) |
+| Attempts per agent call | 1.0 | 1.0 |
+| Events per run | 4.3 (2–8) | 3.0 (3–3) |
+| Failure rate | 0 of 3 | 0 of 3 |
+
+B1 summary scores are not strictly comparable with B0 (the summary input changed in Phase 1). B1 summary and keyword stage times are summed over event threads.
