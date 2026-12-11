@@ -1,0 +1,32 @@
+name: backend-ci
+
+on:
+  push:
+    paths: ["apps/back/**", ".github/workflows/backend-ci.yml"]
+  pull_request:
+    paths: ["apps/back/**", ".github/workflows/backend-ci.yml"]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/back
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/back/uv.lock
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Lint
+        run: uv run ruff check app tests
+
+      # DB tests start pgvector through testcontainers (Docker is available on ubuntu-latest).
+      - name: Test
+        run: uv run pytest
