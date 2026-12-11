@@ -91,6 +91,7 @@ Each fix gets a failing test first:
 - **SQL:** fix the ltree cascade trigger (`sql/init.sql:81-84`) with a migration file `sql/migrations/001_*.sql`; add `OR REPLACE` / `IF NOT EXISTS`.
 - **Config:** fail fast at startup when the search key is missing; `serper` either implemented or rejected by validation.
 - **Entity mismatch:** `Keyword.type` vs `keyword_type`.
+- **NULL synonyms (found in Phase 0):** `Keyword(**row)` raises when `keywords.synonyms` is NULL; `get_event_similar_keywords` swallows it and keyword matching silently gets no candidates. Accept NULL as an empty list.
 
 ## Phase 2: structural refactor (behaviour-preserving, guarded by Phase 0 tests)
 
