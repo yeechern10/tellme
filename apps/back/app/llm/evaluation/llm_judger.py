@@ -60,6 +60,8 @@ def score_agent_output(
     max_retries: int,
     api_key: str,
     score_ref: str = "",
+    judger_timeout: float = 120.0,
+    judger_num_ctx: int = 16384,
     logger=None,
 ):
     """Judge one agent call and post its `overall_score` to Langfuse. Runs as a background task; failures are
@@ -70,6 +72,8 @@ def score_agent_output(
         api_key=api_key,
         temperature=judger_temperature,
         reasoning=False,
+        timeout=judger_timeout,
+        num_ctx=judger_num_ctx,
         logger=logger,
     )
 

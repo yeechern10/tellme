@@ -42,6 +42,7 @@ def get_contents(
     logger=None,
     reserved_tokens: int = 0,
     max_input_tokens: Optional[int] = None,
+    num_ctx: Optional[int] = None,
     ) -> list[list[dict]]:
     """Split the articles into batches of summary-prompt article dicts that fit the model's input budget.
 
@@ -51,7 +52,7 @@ def get_contents(
     part of the JSON); `max_input_tokens` overrides the model's context window minus the output budget.
     """
     if max_input_tokens is None:
-        context_window = get_model_context_window_size(model_name, model_source, logger)
+        context_window = get_model_context_window_size(model_name, model_source, logger, num_ctx=num_ctx)
         max_input_tokens = context_window - max_output_tokens - 1000  # buffer for message framing
     tokenizer = tokenizer or TokenizerWrapper(model_name, model_source, logger)
 
@@ -168,6 +169,7 @@ def event_summary(
         tokenizer=tokenizer,
         logger=logger,
         reserved_tokens=max_output_tokens + 200 + len(json.dumps(event_input())),
+        num_ctx=step.agent.num_ctx,
     )
 
     if not contents:

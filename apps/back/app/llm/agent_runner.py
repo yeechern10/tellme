@@ -52,6 +52,8 @@ class ModelConfig:
     prompt_version: str
     temperature: float
     max_retries: int
+    timeout: float = 120.0
+    num_ctx: int = 16384  # used by ollama only
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,8 @@ class AgentStep:
                 prompt_version=getattr(settings, f"{prefix}_{role}_PROMPT_VERSION"),
                 temperature=temperature,
                 max_retries=max_retries,
+                timeout=settings.LLM_TIMEOUT_SECONDS,
+                num_ctx=settings.OLLAMA_NUM_CTX,
             )
 
         return cls(
@@ -139,6 +143,8 @@ def run_agent(
         temperature=step.agent.temperature,
         max_output_tokens=step.max_output_tokens,
         reasoning=False,
+        timeout=step.agent.timeout,
+        num_ctx=step.agent.num_ctx,
         logger=logger,
     )
     llm_client = get_structured_output_client(llm_client, step.agent.source, step.schema)
@@ -185,6 +191,8 @@ def run_agent(
             judger_temperature=step.judger.temperature,
             max_retries=step.judger.max_retries,
             api_key=step.judger.api_key,
+            judger_timeout=step.judger.timeout,
+            judger_num_ctx=step.judger.num_ctx,
             logger=logger,
         )
     return validated

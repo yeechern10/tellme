@@ -4,6 +4,8 @@ Each stage reads and updates one `PipelineState`. Stages call the step functions
 globals (`collect_article_pipeline`, `group_articles_by_event`, ...); `tools/baseline.py` times them there.
 """
 
+import contextvars
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from logging import Logger
 from typing import Literal, Optional
@@ -11,6 +13,7 @@ from uuid import UUID
 
 from fastapi import BackgroundTasks
 from langchain_huggingface import HuggingFaceEmbeddings
+from langfuse import get_client
 from psycopg.rows import dict_row
 from tqdm import tqdm
 
@@ -46,6 +49,7 @@ class PipelineState:
     groups: list[dict] = field(default_factory=list)
     updated_event_ids: set[EventKey] = field(default_factory=set)
     new_event_ids: set[str] = field(default_factory=set)
+    failed_event_ids: set[EventKey] = field(default_factory=set)
 
     @property
     def changed_event_ids(self) -> set[EventKey]:
@@ -64,6 +68,9 @@ def collect(state: PipelineState, settings: Settings, query_list: list[str], tim
         embedding_model=embedding_model,
         logger=logger,
         db=db,
+        fetch_concurrency=settings.FETCH_CONCURRENCY,
+        fetch_per_host=settings.FETCH_PER_HOST,
+        fetch_total_timeout=settings.FETCH_TOTAL_TIMEOUT_SECONDS,
     )
     state.articles.update(articles)
     state.to_process_ids = set(articles)
@@ -183,34 +190,44 @@ def resolve(state: PipelineState, steps: PipelineSteps, background_tasks: Option
     # TODO (Phase 6): resolve the uncertain articles instead of leaving them out.
 
 
-def summarize(state: PipelineState, steps: PipelineSteps, tokenizer: TokenizerWrapper,
-              embedding_model: Optional[HuggingFaceEmbeddings], background_tasks: Optional[BackgroundTasks],
-              db: Database, logger: Logger) -> None:
-    """Stage 5: summarize new and updated events and store them."""
-    logger.info("Starting event summary...")
-    for event_id in tqdm(state.changed_event_ids, desc="Event Summary"):
-        event_summary(event_id=event_id, event_dict=state.events, articles_dict=state.articles,
-                      event_ref=state.event_refs.ref(event_id), step=steps.summary, db=db,
-                      background_tasks=background_tasks, tokenizer=tokenizer, embedding_model=embedding_model,
-                      logger=logger)
-    logger.info("Event summary completed.")
+def process_events(state: PipelineState, steps: PipelineSteps, tokenizer: TokenizerWrapper,
+                   embedding_model: Optional[HuggingFaceEmbeddings], background_tasks: Optional[BackgroundTasks],
+                   db: Database, concurrency: int, logger: Logger) -> None:
+    """Stages 5 and 6 for each new or updated event: summarize and store it, then match its keywords.
 
+    Up to `concurrency` events run at once, each on its own connections (Phase 3 model). A failed event is
+    logged with the trace id and left out of the response; the other events go on."""
+    logger.info(f"Summarizing and tagging {len(state.changed_event_ids)} events, {concurrency} at a time...")
+    trace_id = get_client().get_current_trace_id()
 
-def tag(state: PipelineState, steps: PipelineSteps, background_tasks: Optional[BackgroundTasks],
-        db: Database, logger: Logger) -> None:
-    """Stage 6: match IPTC keywords to the stored new and updated events."""
-    logger.info("Starting keyword matching to events...")
-    for event_id in tqdm(state.changed_event_ids, desc="Keyword Matching"):
-        match_keywords_to_event(event_id=event_id, event_dict=state.events, keywords_dict=state.keywords,
-                                event_ref=state.event_refs.ref(event_id), step=steps.keywords, db=db,
-                                background_tasks=background_tasks, logger=logger)
-    logger.info("Keyword matching to events completed.")
+    def process(event_id: EventKey) -> None:
+        event_ref = state.event_refs.ref(event_id)
+        try:
+            event_summary(event_id=event_id, event_dict=state.events, articles_dict=state.articles,
+                          event_ref=event_ref, step=steps.summary, db=db, background_tasks=background_tasks,
+                          tokenizer=tokenizer, embedding_model=embedding_model, logger=logger)
+            match_keywords_to_event(event_id=event_id, event_dict=state.events, keywords_dict=state.keywords,
+                                    event_ref=event_ref, step=steps.keywords, db=db,
+                                    background_tasks=background_tasks, logger=logger)
+        except Exception:
+            state.failed_event_ids.add(event_id)
+            logger.exception(f"Event {event_ref} failed (trace {trace_id}); it is left out of the response.")
+
+    with ThreadPoolExecutor(max_workers=max(1, concurrency), thread_name_prefix="event") as pool:
+        # Each task runs in its own copy of the context, so its Langfuse spans join this build's trace.
+        futures = [pool.submit(contextvars.copy_context().run, process, event_id)
+                   for event_id in sorted(state.changed_event_ids, key=str)]
+        for _ in tqdm(as_completed(futures), total=len(futures), desc="Event summary + keywords"):
+            pass
+    logger.info(f"Event summary and keyword matching completed; {len(state.failed_event_ids)} events failed.")
 
 
 def output(state: PipelineState, logger: Logger) -> list[Event]:
     """The stored, summarized events this run touched (including existing events of the new articles)."""
     events = []
     for event_id in state.existing_event_ids | state.changed_event_ids:
+        if event_id in state.failed_event_ids:
+            continue
         event = state.events.get(event_id)
         if event is None:
             logger.error(f"Event with ID {event_id} not found.")
@@ -256,8 +273,7 @@ def article_event_pipeline(
     load_context(state, db, logger)
     group(state, steps, background_tasks, db, logger)
     resolve(state, steps, background_tasks, logger)
-    summarize(state, steps, tokenizer, embedding_model, background_tasks, db, logger)
-    tag(state, steps, background_tasks, db, logger)
+    process_events(state, steps, tokenizer, embedding_model, background_tasks, db, settings.EVENT_CONCURRENCY, logger)
 
     events = output(state, logger)
     logger.info(f"Pipeline completed. {len(events)} events generated.")

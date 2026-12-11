@@ -14,7 +14,7 @@ from psycopg.rows import dict_row
 
 from ..core.config import settings
 from ..core.paths import KEYWORDS_DATA_PATH
-from ..llm.embedding import keyword_dicts_to_text
+from ..llm.embedding import embed_texts, keyword_dicts_to_text
 from ..packages import get_logger
 from .connect_db import connect_to_postgres
 from .schema import TABLE_NAMES
@@ -88,7 +88,7 @@ def main():
             model.append(HuggingFaceEmbeddings(model_name=settings.EMBEDDING_MODEL, encode_kwargs={
                 "normalize_embeddings": True, "batch_size": settings.EMBEDDING_BATCH_SIZE}))
         logger.info(f"Embedding {len(texts)} keywords.")
-        return model[0].embed_documents(texts)
+        return embed_texts(texts, model[0])
 
     with connect_to_postgres() as conn:  # one transaction: all of the sync or none of it
         sync_keywords(conn, topics, embed, logger)

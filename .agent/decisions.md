@@ -92,3 +92,17 @@ Entry format:
   - `init-keywords` is a sync: it embeds only new topics or topics whose embedding text changed, and writes only rows that differ.
 - **Alternatives:** an async driver and pool (the pipeline and LLM calls are synchronous; Phase 4 uses threads); one transaction for the whole build (one failed event would undo every other event); batching article inserts (one round-trip per article inside the fetch loop; fetching dominates that stage).
 - **Consequences:** the real database needs `uv run migrate` for migrations `001` and `002`. Code that writes to the DB takes a `db` (or a connection) instead of opening its own. Article vectors in memory may be `pgvector.Vector`, numpy arrays, lists or text; `Embedding` parsing accepts all of them.
+
+## 2026-12-11: Phase 4 speed: bounded concurrency, length-batched embeddings, app-owned retries
+
+- **Context:** a build ran every fetch, search, event summary and keyword match one after another; the endpoint was `async def` around blocking code, so a build blocked `/health`; LLM clients were rebuilt per call with no timeout and two retry layers (SDK and app, up to 10 and 30 attempts). In the replayed B0 sample, the 344 s collect stage was almost all embedding: batches of 16 padded to the longest text (one 8k-token article made its whole batch cost 8k tokens each).
+- **Decision:**
+  - `build_events` is a plain `def` (FastAPI threadpool). Request and response unchanged.
+  - Search queries run in parallel; pages are fetched by a thread pool (`FETCH_CONCURRENCY`, `FETCH_PER_HOST`, `FETCH_TOTAL_TIMEOUT_SECONDS`), each thread with its own scraper session, no DB connection held while fetching. Only timeouts, connection errors, 429 and 5xx are retried, with jittered backoff; other 4xx, extraction errors and empty pages fail at once.
+  - Embeddings are batched by length under a padded-token budget (`EMBED_BATCH_TOKENS` 8192). On the B0 sample: 345 s → 77 s, identical vectors (min cosine 1.000000). Truncating input instead (`max_seq_length` 2048: 55 s, min self-cosine 0.869) was measured and not adopted: it changes the vectors.
+  - Summary + keywords run as one chain per event, `EVENT_CONCURRENCY` (4) at a time, each in a copied context (Langfuse trace). A failing event is logged with the trace id and left out of the response; its own writes roll back. Grouping and resolution stay sequential.
+  - Shared tokenizer and embedding model are used behind locks.
+  - LLM clients are cached by settings, with `LLM_TIMEOUT_SECONDS` and SDK `max_retries=0`; `invoke_with_retries` backs off with full jitter and does not retry 4xx (except 408/429). Defaults `AGENT_MAX_RETRIES` 10→3, `JUDGER_MAX_RETRIES` 30→3 (B0 needed 1 attempt per call).
+  - Ollama clients use `OLLAMA_NUM_CTX`; the summary input budget is capped to it, so prompts are split instead of silently cut.
+- **Alternatives:** async rewrite (the stack is synchronous; threads suffice for I/O-bound work); embedding events in one batch after all summaries (the keyword step of each chain needs its event's embedding); reporting failed events in the response (changes the response shape; waits for the Phase 5 decision).
+- **Consequences:** a build can return fewer events than before when an event fails, instead of failing with a 500. The baseline harness's summary and keyword stage times are summed thread time. Up to `EVENT_CONCURRENCY` agent calls (and their queued judgers) hit the LLM providers at once.

@@ -43,7 +43,7 @@ class TaskCreated(BaseModel):
 
 @router.post("/events:build")
 @observe(name="build_events")
-async def build_events(
+def build_events(
     request: Request,
     payload: EventRequest,
     background_tasks: BackgroundTasks,

@@ -1,12 +1,16 @@
 """Token counting for the summary step's context budget (the summary agent's model tokenizer)."""
 
+import threading
 from logging import Logger
+from typing import Optional
 
 import tiktoken
 from transformers import AutoTokenizer
 
 
-def get_model_context_window_size(model_name: str, model_source: str, logger: Logger = None) -> int:
+def get_model_context_window_size(model_name: str, model_source: str, logger: Logger = None,
+                                  num_ctx: Optional[int] = None) -> int:
+    """The model's context window. For ollama, at most `num_ctx` (the window the client asks Ollama for)."""
     context_size = None
     if model_source == "ollama":
         # Define context window sizes for known Ollama models
@@ -27,6 +31,8 @@ def get_model_context_window_size(model_name: str, model_source: str, logger: Lo
             logger.warning(f"Unknown {model_source} model '{model_name}'. Defaulting context window size to 100K tokens.")
         context_size = 100*1000  # Default to 100K tokens for unknown models
 
+    if model_source == "ollama" and num_ctx:
+        context_size = min(context_size, num_ctx)
     return context_size
 
 def model_to_hfmodel(model_name: str, logger: Logger = None) -> str:
@@ -46,6 +52,8 @@ def model_to_hfmodel(model_name: str, logger: Logger = None) -> str:
     return hf_model
 
 class TokenizerWrapper:
+    _lock = threading.Lock()  # HF fast tokenizers raise "Already borrowed" under concurrent use
+
     def __init__(self, model_name: str, model_source: str, logger: Logger = None):
         self.model_name = model_name
         self.model_source = model_source
@@ -66,15 +74,16 @@ class TokenizerWrapper:
         if not self.tokenizer:
             raise ValueError("Tokenizer is not initialized.")
         
-        if self.model_source in ["ollama", "deepseek"]:
-            return self.tokenizer.encode(text, add_special_tokens=add_special_tokens)
-        elif self.model_source == "openai":
+        with self._lock:
+            if self.model_source in ["ollama", "deepseek"]:
+                return self.tokenizer.encode(text, add_special_tokens=add_special_tokens)
             return list(self.tokenizer.encode(text, disallowed_special=()))
 
     def decode(self, ids: list[int], skip_special_tokens: bool = True) -> str:
         if not self.tokenizer:
             raise ValueError("Tokenizer is not initialized.")
 
-        if self.model_source in ["ollama", "deepseek"]:
-            return self.tokenizer.decode(ids, skip_special_tokens=skip_special_tokens)
-        return self.tokenizer.decode(list(ids))
+        with self._lock:
+            if self.model_source in ["ollama", "deepseek"]:
+                return self.tokenizer.decode(ids, skip_special_tokens=skip_special_tokens)
+            return self.tokenizer.decode(list(ids))

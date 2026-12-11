@@ -33,9 +33,10 @@ Claude stops and asks before any change that would break one of these.
 ## Runtime
 
 - API: `uv run tellme` on `0.0.0.0:8000`, single worker, reload on. Container: `apps/back/docker/Dockerfile` (uv image, runs `uv sync --frozen` at start).
-- Postgres: port 5432, database `tellme_db`; schema from `apps/back/sql/init.sql` on first container start, then `uv run migrate` applies `sql/migrations/` (tracked in `schema_migrations`). The API holds a connection pool of up to `DB_POOL_MAX_SIZE` (default 4) connections, opened at startup (startup fails within 10 s if Postgres is unreachable). Compose reads `POSTGRES_ADMIN` / `POSTGRES_ADMIN_PASSWORD`.
+- Postgres: port 5432, database `tellme_db`; schema from `apps/back/sql/init.sql` on first container start, then `uv run migrate` applies `sql/migrations/` (tracked in `schema_migrations`). The API holds a connection pool of up to `DB_POOL_MAX_SIZE` (default 6 = `EVENT_CONCURRENCY` 4 + 2) connections, opened at startup (startup fails within 10 s if Postgres is unreachable). Compose reads `POSTGRES_ADMIN` / `POSTGRES_ADMIN_PASSWORD`.
 - Airflow: `apps/dags`, UI on `127.0.0.1:8080`. It calls the API at `TELLME_EVENTS_BUILD_URL` (default `http://host.docker.internal:8000/v1/events:build`) with a 900 s timeout and emails the result over SMTP (`TELLME_EMAIL_*`).
-- The embedding model and tokenizer load at API startup; the first start downloads them from Hugging Face.
+- The embedding model and tokenizer load at API startup; the first start downloads them from Hugging Face. Embedding runs on CPU (no GPU on the dev machine).
+- Concurrency and limits (settings, `.env` overrides): `EVENT_CONCURRENCY` 4, `FETCH_CONCURRENCY` 8, `FETCH_PER_HOST` 2, `FETCH_TOTAL_TIMEOUT_SECONDS` 180, `LLM_TIMEOUT_SECONDS` 120, `OLLAMA_NUM_CTX` 16384, `AGENT_MAX_RETRIES` / `JUDGER_MAX_RETRIES` 3 (were 10 / 30).
 - Logs: `apps/back/logs/<logger>.log`.
 
 ## Testing layout
@@ -45,7 +46,7 @@ Claude stops and asks before any change that would break one of these.
 - Hard-constraint guards in tests: prompt-file hash manifest (`tests/unit/prompt_hashes.json`), settings fallbacks, no DB UUIDs in any LLM message, judgers queued but not run before the pipeline returns.
 - `apps/back/tests/smoke_event_api.py` (`uv run test-event-api --num N`): smoke test that POSTs random leaf keywords from the DB to a running server and prints the result.
 - `apps/back/tests/*.ipynb`, `notebook/langfuse.ipynb`: manual exploration.
-- Agent quality is measured by the background LLM judgers (Langfuse score `overall_score`) and by retry counts (`total_attempts`). `uv run baseline` (`apps/back/tools/baseline.py`) replays a recorded search/fetch sample with live LLMs into a throwaway `tellme_baseline` DB and writes metrics to `apps/back/baselines/results/`; `uv run baseline compare <before.json> <after.json>` prints them side by side and stars changes outside the before run range; samples stay local (`baselines/samples/`, git-ignored).
+- Agent quality is measured by the background LLM judgers (Langfuse score `overall_score`) and by retry counts (`total_attempts`). `uv run baseline` (`apps/back/tools/baseline.py`) replays a recorded search/fetch sample with live LLMs into a throwaway `tellme_baseline` DB and writes metrics to `apps/back/baselines/results/`; `uv run baseline compare <before.json> <after.json>` prints them side by side (since Phase 4 the summary and keyword stage times are summed over event threads, not wall time; total latency is wall time) and stars changes outside the before run range; samples stay local (`baselines/samples/`, git-ignored).
 
 ## Current baselines
 

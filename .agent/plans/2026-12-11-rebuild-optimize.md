@@ -153,6 +153,8 @@ Phase 4 concurrency and Phase 5 job execution depend on this model. Do not imple
 
 ## Phase 4: speed
 
+> Status 2026-12-11: done. Changed from the plan: embeddings are batched by length (the real cost was padding; truncation is a no-op at 8192 and shorter limits change vectors); event embeddings are per event inside each chain, not one batch after all summaries. Not measured against B0 yet (paid run).
+
 Implement bounded concurrency against the Phase 3 execution model. Keep the API's current synchronous contract in this phase; do not introduce background-job semantics here.
 
 - **Event loop:** make `build_events` a plain `def` (FastAPI runs it in the threadpool), so a running build no longer blocks `/health` and other requests. The contract is unchanged.

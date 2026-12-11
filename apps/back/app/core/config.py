@@ -41,8 +41,14 @@ class Settings(BaseSettings):
     LOG_LEVEL: int = logging.INFO 
     
     # agent and judger settings
-    AGENT_MAX_RETRIES: int = 10
-    JUDGER_MAX_RETRIES: int = 30
+    AGENT_MAX_RETRIES: int = 3  # attempts per agent call (parse failures, timeouts, 429/5xx)
+    JUDGER_MAX_RETRIES: int = 3
+    LLM_TIMEOUT_SECONDS: float = 120  # per request
+    OLLAMA_NUM_CTX: int = 16384  # Ollama context window; the summary input budget is capped to it
+    EVENT_CONCURRENCY: int = 4  # events summarized and tagged at once
+    FETCH_CONCURRENCY: int = 8  # article pages fetched at once
+    FETCH_PER_HOST: int = 2  # ... and at most this many from one site
+    FETCH_TOTAL_TIMEOUT_SECONDS: float = 180  # pages not fetched by then count as failed
     AGENT_TEMPERATURE: float = 1
     JUDGER_TEMPERATURE: float = 1
     AGENT_SOURCE: str = "deepseek"
@@ -79,7 +85,7 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "tellme_db"
-    DB_POOL_MAX_SIZE: int = 4  # API connection pool; one build uses one or two connections at a time
+    DB_POOL_MAX_SIZE: int = 6  # API connection pool: EVENT_CONCURRENCY event chains + 2
 
     # ---------- search ----------
     SEARCH_API: Literal["brave"] = "brave"  # only Brave is implemented (collect_news.collect_article_pipeline)

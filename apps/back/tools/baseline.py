@@ -23,6 +23,7 @@ import hashlib
 import json
 import statistics
 import subprocess
+import threading
 import time
 from collections import defaultdict
 from contextlib import ExitStack
@@ -167,13 +168,17 @@ def _usage(raw) -> tuple[int, int]:
     return int(usage.get("input_tokens", 0)), int(usage.get("output_tokens", 0))
 
 
+_TIMER_LOCK = threading.Lock()
+
+
 def _timed(fn, metrics: RunMetrics, stage: str):
     def wrapper(*args, **kwargs):
         start = time.perf_counter()
         try:
             return fn(*args, **kwargs)
         finally:
-            metrics.stage_seconds[stage] += time.perf_counter() - start
+            with _TIMER_LOCK:  # event steps run on several threads; their stage time is summed, not wall time
+                metrics.stage_seconds[stage] += time.perf_counter() - start
     return wrapper
 
 
