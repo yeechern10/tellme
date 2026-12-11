@@ -5,10 +5,10 @@ x-airflow-common: &airflow-common
   environment:
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: "http://airflow-apiserver:8080/execution/"
-    AIRFLOW__API_AUTH__JWT_SECRET: "${AIRFLOW_JWT_SECRET:-local-only-airflow-jwt-secret-change-before-deploy}"
+    AIRFLOW__API_AUTH__JWT_SECRET: "${AIRFLOW_JWT_SECRET:?set AIRFLOW_JWT_SECRET in apps/dags/.env (see .env.example)}"
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: "postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@postgres/airflow"
-    AIRFLOW__CORE__FERNET_KEY: "${AIRFLOW_FERNET_KEY:-CwbVZFyaO8dxSsZK98gI7TftABs6RpoW2jX6bho_hYQ=}"
-    AIRFLOW__API__SECRET_KEY: "${AIRFLOW_API_SECRET_KEY:-local-only-change-this-secret-key-before-deploy}"
+    AIRFLOW__CORE__FERNET_KEY: "${AIRFLOW_FERNET_KEY:?set AIRFLOW_FERNET_KEY in apps/dags/.env (see .env.example)}"
+    AIRFLOW__API__SECRET_KEY: "${AIRFLOW_API_SECRET_KEY:?set AIRFLOW_API_SECRET_KEY in apps/dags/.env (see .env.example)}"
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "${AIRFLOW_ADMIN_USERNAME:-admin}:admin"
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/logs/simple_auth_manager_passwords.json.generated

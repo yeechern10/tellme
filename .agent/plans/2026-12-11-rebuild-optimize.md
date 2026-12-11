@@ -205,6 +205,8 @@ Implement bounded concurrency against the Phase 3 execution model. Keep the API'
 
 ## Phase 7: containers
 
+> Status 2026-12-12: done (decision log). The app DB user is optional (`APP_DB_USER` / `APP_DB_PASSWORD`), so existing setups keep working.
+
 - **Dockerfile:**
   - `uv sync --frozen --no-dev` at build time, not in CMD;
   - CPU-only torch index;

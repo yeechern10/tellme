@@ -34,8 +34,15 @@ def applied_versions(conn: psycopg.Connection) -> set[str]:
     return {row[0] for row in conn.execute("SELECT version FROM schema_migrations")}
 
 
-def pending_migrations(conn: psycopg.Connection, migrations_dir: Path = MIGRATIONS_DIR) -> list[Path]:
-    done = applied_versions(conn)
+def pending_migrations(conn: psycopg.Connection, migrations_dir: Path = MIGRATIONS_DIR,
+                       read_only: bool = False) -> list[Path]:
+    """Migration files not yet applied. `read_only` never creates `schema_migrations` (the API's database user
+    may not create tables); a database without that table has every migration pending."""
+    if read_only:
+        exists = conn.execute("SELECT to_regclass('schema_migrations') IS NOT NULL").fetchone()[0]
+        done = {row[0] for row in conn.execute("SELECT version FROM schema_migrations")} if exists else set()
+    else:
+        done = applied_versions(conn)
     return [p for p in migration_files(migrations_dir) if p.stem not in done]
 
 

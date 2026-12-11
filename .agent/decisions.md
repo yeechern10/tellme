@@ -143,3 +143,22 @@ Entry format:
   - The eval history and what it supports are kept in `.agent/context.md` ("Eval history", "What the evals support").
 - **Alternatives:** starting summaries before resolution finishes (later groups and the uncertain step can still add articles to an event, which would mean summarizing it twice); a shorter embedding window to cut the fixed ~80 s (changes similarity results; needs its own eval).
 - **Consequences:** up to 8 summary or keyword calls hit DeepSeek at once; queued judgers likewise reach Ollama sooner. Not yet measured (B3).
+
+## 2026-12-12: Phase 7 containers
+
+- **Context:** the API container ran `uv sync` at every start (slow, needs network, could drift from the image), installed PyPI's Linux torch with ~3 GB of CUDA libraries the CPU-only host never uses, ran as root, re-downloaded models per container, and reached Postgres, Ollama and Langfuse through `localhost` settings meant for the host. The Airflow compose file carried a real Fernet key and API secrets as defaults in git.
+- **Decision:**
+  - Multi-stage image: `uv sync --frozen --no-dev` at build time (dependencies in their own cached layer), runtime on `python:3.13-slim` as user `tellme`, `uvicorn` with one worker and no reload, healthcheck on `/health`, `HF_HOME` on a named volume.
+  - torch is a direct dependency so `[tool.uv.sources]` can take it from the PyTorch CPU index on Linux only (Windows/macOS PyPI wheels are CPU builds); the lock drops the CUDA and Triton packages.
+  - Compose keeps `apps/back/.env` as the single settings source and overrides only container networking (`POSTGRES_HOST=postgres`, `OLLAMA_HOST` and `LANGFUSE_BASE_URL` via `host.docker.internal`, with `host-gateway` for Linux). The API waits for Postgres's healthcheck.
+  - An optional API database user (`APP_DB_USER` + `APP_DB_PASSWORD`) with row privileges only, plus default privileges for tables migrations create later; created by an init script on a new volume, or by running `sql/roles/app_user.sql` by hand. Without those two settings nothing changes: the API uses the `.env` user. Schema work runs as the admin user (`docker compose run --rm admin migrate`); the API's startup migration check is read-only for that reason.
+  - Airflow's Fernet key, JWT secret and API secret key moved to the git-ignored `apps/dags/.env`; compose fails with a message when one is missing. The local `.env` keeps the current values so stored connections stay decryptable.
+- **Alternatives:** migrating automatically at container start (schema changes would ride along with any restart, as the admin user); making the API user mandatory (breaks the existing database and `.env` until the owner creates it).
+- **Consequences:** the old secrets remain in git history: rotate them (Fernet rotation needs `airflow rotate-fernet-key`). `apps/dags/.env` exists only in the checkout where it was created; the main checkout needs a copy before its Airflow starts again. Rebuild the API image (`docker compose build`) to pick up dependency changes.
+
+## 2026-12-12: Event concurrency back to 4 (supersedes the 4 → 8 part of "Compare builds per event")
+
+- **Context:** B3 measured `EVENT_CONCURRENCY` 8 against B2's 4 on the same sample.
+- **Decision:** default back to 4, `DB_POOL_MAX_SIZE` back to 6.
+- **Alternatives:** keep 8 (no measured gain: event stage 1.91 s per event against 1.96 s, inside noise; summed summary-call time doubled, so DeepSeek serves concurrent calls more slowly rather than faster).
+- **Consequences:** half the concurrent load on DeepSeek and on the Ollama judgers for the same latency. The per-event metrics stay in the harness.

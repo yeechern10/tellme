@@ -38,10 +38,13 @@ uv run pytest tests/unit                  # fast tests only, no Docker
 uv run pytest tests/pipeline/test_pipeline_characterization.py::test_second_run_attaches_new_article_to_existing_event
 uv run baseline record|run|compare ...    # reproducible quality/latency baseline; compare = before/after table
 uv run test-event-api --num 20            # smoke test: POSTs random leaf keywords to a running server (--job: via the job API)
-docker compose up -d                      # pgvector Postgres (runs sql/init.sql on first start) + API container
+docker compose up -d                      # pgvector Postgres (init.sql + optional API user on first start) + API container
+docker compose run --rm admin migrate     # migrations / init-keywords in the container, as the admin user
 ```
 
-Airflow, from `apps/dags`: `docker compose up -d`. The UI is at 127.0.0.1:8080. It reaches the API at `host.docker.internal:8000`.
+Airflow, from `apps/dags`: `docker compose up -d` (needs `apps/dags/.env` with the Fernet, JWT and API secrets; see `.env.example`). The UI is at 127.0.0.1:8080. It reaches the API at `host.docker.internal:8000`.
+
+**Containers** (`apps/back/docker/`): the image installs dependencies at build time (`uv sync --frozen --no-dev`, CPU-only torch on Linux via `[tool.uv.sources]`), runs as a non-root user, and starts uvicorn without reload. Compose reads `apps/back/.env` and overrides only the container networking: `POSTGRES_HOST=postgres`, `OLLAMA_HOST` and `LANGFUSE_BASE_URL` pointing at `host.docker.internal` (change with `DOCKER_OLLAMA_HOST` / `DOCKER_LANGFUSE_BASE_URL`). The model cache is the `tellme-hf-cache` volume. With `APP_DB_USER` and `APP_DB_PASSWORD` set, a new Postgres volume gets an API user that cannot change the schema (`sql/roles/app_user.sql`; run it by hand for an existing database) and the API connects as it; migrations then run as the admin user (`docker compose run --rm admin ...`).
 
 First-run order: `docker compose up -d` (Postgres) → `uv run migrate` (the API refuses to start while a migration is pending) → `uv run init-keywords` (keyword matching needs the seeded table) → `uv run tellme`. A pipeline run also needs the configured LLM endpoints (e.g. a local Ollama for judgers) and Langfuse to be reachable.
 

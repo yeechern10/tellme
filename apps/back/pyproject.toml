@@ -20,6 +20,7 @@ dependencies = [
     "pydantic-settings>=2.16.3",
     "requests>=2.34.2",
     "sentence-transformers>=6.2.0",
+    "torch>=2.15.0",  # direct only so [tool.uv.sources] can pick the CPU build on Linux
     "tiktoken>=0.14.0",
     "tqdm>=4.70.1",
     "trafilatura>=2.3.1",
@@ -55,6 +56,16 @@ build-backend = "setuptools.build_meta"
 
 [tool.uv]
 package = true
+
+# Linux (the API container) installs the CPU-only torch build; PyPI's Linux wheel pulls ~3 GB of CUDA libraries.
+# Windows and macOS PyPI wheels are CPU builds already.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [tool.ruff]
 target-version = "py313"

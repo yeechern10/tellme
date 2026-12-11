@@ -34,6 +34,20 @@ class Database:
         return psycopg.connect(self.conninfo, **kwargs)
 
 
+PG_CONTAINER = None  # the session's Postgres container, for tests that run psql inside it
+
+
+def run_psql(dbname: str, script: str, **variables: str) -> str:
+    """Run a psql script inside the test Postgres container as the superuser. Raises on any SQL error."""
+    args = " ".join(f"-v {k}='{v}'" for k, v in variables.items())
+    command = f"psql -v ON_ERROR_STOP=1 -U test -d {dbname} {args} <<'PSQL_EOF'\n{script}\nPSQL_EOF"
+    code, output = PG_CONTAINER.exec(["sh", "-c", command])
+    text = output.decode() if isinstance(output, bytes) else str(output)
+    if code != 0:
+        raise RuntimeError(f"psql failed ({code}): {text}")
+    return text
+
+
 @pytest.fixture(scope="session")
 def pg_server():
     try:
@@ -45,6 +59,8 @@ def pg_server():
         container.start()
     except Exception as exc:  # noqa: BLE001 - Docker not running is an environment problem, not a test failure
         pytest.skip(f"Docker/pgvector container unavailable: {exc}")
+    global PG_CONTAINER
+    PG_CONTAINER = container
     try:
         yield Database(
             host=container.get_container_host_ip(),

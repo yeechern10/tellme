@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     JUDGER_MAX_RETRIES: int = 3
     LLM_TIMEOUT_SECONDS: float = 120  # per request
     OLLAMA_NUM_CTX: int = 16384  # Ollama context window; the summary input budget is capped to it
-    EVENT_CONCURRENCY: int = 8  # events summarized and tagged at once (I/O-bound: waits on the LLM API)
+    EVENT_CONCURRENCY: int = 4  # events summarized and tagged at once; 8 was no faster (B3: DeepSeek slows per call)
     FETCH_CONCURRENCY: int = 8  # article pages fetched at once
     FETCH_PER_HOST: int = 2  # ... and at most this many from one site
     FETCH_TOTAL_TIMEOUT_SECONDS: float = 180  # pages not fetched by then count as failed
@@ -89,7 +89,7 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "tellme_db"
-    DB_POOL_MAX_SIZE: int = 10  # API connection pool: EVENT_CONCURRENCY event chains + 2
+    DB_POOL_MAX_SIZE: int = 6  # API connection pool: EVENT_CONCURRENCY event chains + 2
 
     # ---------- search ----------
     SEARCH_API: Literal["brave"] = "brave"  # only Brave is implemented (collect_news.collect_article_pipeline)

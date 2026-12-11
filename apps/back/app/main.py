@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
     app.state.db = open_pool(settings)
     logger.info("Database pool opened.")
     with app.state.db.connection() as conn:
-        pending = [path.stem for path in pending_migrations(conn)]
+        pending = [path.stem for path in pending_migrations(conn, read_only=True)]
     if pending:
         app.state.db.close()
         raise RuntimeError(f"Database migrations not applied: {', '.join(pending)}. Run `uv run migrate` first.")
