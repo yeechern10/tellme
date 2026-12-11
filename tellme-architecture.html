@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Architecture of TellMe, a daily news-event digest: Airflow triggers a FastAPI pipeline that collects articles, groups them into events with LLM agents, and stores them in Postgres.">
+  <title>TellMe · Architecture</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+    :root{--paper:#f5f5f0;--ink:#17251f;--muted:#68746d;--soft:#59665d;--line:#d9dfd8;--accent:#477c2a;--link:#2f5f7a;--green:#baf36a}
+    body{background:var(--paper);color:var(--ink);font-family:"DM Sans",system-ui,sans-serif;padding:48px 0 56px}
+    .wrap{width:min(1280px,calc(100% - 48px));margin:0 auto}
+    .eyebrow{display:flex;align-items:center;gap:10px;font:500 11px "DM Mono",ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase;color:#59715d;margin-bottom:12px}
+    .eyebrow::before{content:"";width:22px;height:1px;background:#719458}
+    h1{font:600 clamp(30px,4vw,44px)/1.05 Manrope,"DM Sans",sans-serif;letter-spacing:-.055em;margin-bottom:12px}
+    h1 em{font-style:normal;color:#628e45}
+    .dek{font-size:15px;line-height:1.65;color:var(--soft);max-width:760px;margin-bottom:28px}
+    figure.fig{border:1px solid var(--line);background:#fff}
+    .fig-head{display:flex;align-items:center;gap:14px;background:var(--ink);padding:9px 18px;min-height:44px}
+    .fig-no{font:500 10px "DM Mono",ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase;color:var(--ink);background:var(--green);padding:3px 7px;border-radius:4px;white-space:nowrap}
+    .fig-head div{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+    .fig-head h3{font:700 19px Manrope,"DM Sans",sans-serif;letter-spacing:-.03em;color:var(--paper)}
+    .fig-head p{font-size:13px;color:#c9d1cb}
+    .k-accent{color:var(--green);font-weight:600} .k-link{color:#7fb3d0;font-weight:600}
+    .diagram{overflow-x:auto;overscroll-behavior-x:contain;background:var(--paper)}
+    .diagram svg{display:block;width:100%;min-width:1280px}
+    @media print{.diagram{overflow-x:visible}.diagram svg{min-width:0}}
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <p class="eyebrow">System architecture · TellMe</p>
+    <h1>From daily queries to <em>tagged news events</em></h1>
+    <p class="dek">An Airflow DAG calls one FastAPI endpoint each day. A chain of LLM agents groups the collected articles into real-world events, links them to events already in Postgres, summarizes them and tags them with IPTC topics.</p>
+    <figure class="fig">
+      <figcaption class="fig-head"><span class="fig-no">Fig. 01</span><div><h3>System overview</h3><p>The <b class="k-accent">green</b> path carries new events; <b class="k-link">blue</b> marks external HTTP APIs.</p></div></figcaption>
+      <div class="diagram"><svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="tellme-architecture-title tellme-architecture-desc">
+        <title id="tellme-architecture-title">TellMe news-event pipeline architecture</title>
+        <desc id="tellme-architecture-desc">Airflow posts a daily query list to a FastAPI endpoint whose pipeline collects articles from a search API, groups them into events, resolves and summarizes events and matches IPTC keywords with LLM agents, stores everything in Postgres with pgvector and ltree, and reports traces and background judger scores to Langfuse.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#66726b"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#477c2a"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2f5f7a"/></marker>
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.9" fill="rgba(23,37,31,0.10)"/></pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f0"/>
+        <rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/>
+
+        <rect x="216" y="200" width="768" height="128" rx="8" fill="rgba(23,37,31,0.02)" stroke="rgba(23,37,31,0.10)" stroke-width="0.8"/>
+        <rect x="432" y="203" width="232" height="14" rx="2" fill="#f5f5f0"/>
+        <text x="548" y="214" fill="#59665d" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">FASTAPI · POST /V1/EVENTS:BUILD</text>
+        <path d="M 312,132 V 232" fill="none" stroke="#66726b" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M 236,264 H 176" fill="none" stroke="#2f5f7a" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <path d="M 388,264 H 428" fill="none" stroke="#66726b" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M 580,264 H 620" fill="none" stroke="#477c2a" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <path d="M 772,264 H 812" fill="none" stroke="#66726b" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M 984,264 H 1072" fill="none" stroke="#2f5f7a" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <path d="M 984,312 H 1144 Q 1152,312 1152,320 V 432" fill="none" stroke="#66726b" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <path d="M 312,296 V 432" fill="none" stroke="#66726b" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M 504,432 V 296" fill="none" stroke="#66726b" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M 696,296 V 432" fill="none" stroke="#66726b" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M 888,296 V 432" fill="none" stroke="#66726b" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="320" y="159" width="92" height="14" rx="2" fill="#f5f5f0"/>
+        <text x="366" y="170" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">POST · DAILY</text>
+        <rect x="992" y="240" width="72" height="14" rx="2" fill="#f5f5f0"/>
+        <text x="1028" y="251" fill="#2f5f7a" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">LLM CALLS</text>
+        <rect x="1160" y="365" width="52" height="14" rx="2" fill="#f5f5f0"/>
+        <text x="1186" y="376" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SCORES</text>
+        <rect x="320" y="373" width="68" height="14" rx="2" fill="#f5f5f0"/>
+        <text x="354" y="384" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ARTICLES</text>
+        <rect x="512" y="373" width="88" height="14" rx="2" fill="#f5f5f0"/>
+        <text x="556" y="384" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">KNN CONTEXT</text>
+        <rect x="704" y="373" width="52" height="14" rx="2" fill="#f5f5f0"/>
+        <text x="730" y="384" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">EVENTS</text>
+        <rect x="896" y="373" width="72" height="14" rx="2" fill="#f5f5f0"/>
+        <text x="932" y="384" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">IPTC TAGS</text>
+        <rect x="236" y="68" width="152" height="64" rx="6" fill="#f5f5f0"/>
+        <rect x="236" y="68" width="152" height="64" rx="6" fill="rgba(102,114,107,0.10)" stroke="#59665d" stroke-width="1"/>
+        <rect x="244" y="76" width="32" height="14" rx="2" fill="transparent" stroke="rgba(89,102,93,0.40)" stroke-width="0.8"/>
+        <text x="260" y="87" fill="#59665d" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DAG</text>
+        <text x="312" y="108" fill="#17251f" font-size="12" font-weight="600" font-family="'DM Sans', system-ui, sans-serif" text-anchor="middle">Airflow 3</text>
+        <text x="312" y="122" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle">daily · emails result</text>
+        <rect x="40" y="232" width="136" height="64" rx="6" fill="#f5f5f0"/>
+        <rect x="40" y="232" width="136" height="64" rx="6" fill="rgba(23,37,31,0.03)" stroke="rgba(23,37,31,0.30)" stroke-width="1"/>
+        <rect x="48" y="240" width="32" height="14" rx="2" fill="transparent" stroke="rgba(23,37,31,0.22)" stroke-width="0.8"/>
+        <text x="64" y="251" fill="#59665d" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+        <text x="108" y="272" fill="#17251f" font-size="12" font-weight="600" font-family="'DM Sans', system-ui, sans-serif" text-anchor="middle">Search API</text>
+        <text x="108" y="286" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle">Brave or Serper</text>
+        <rect x="236" y="232" width="152" height="64" rx="6" fill="#f5f5f0"/>
+        <rect x="236" y="232" width="152" height="64" rx="6" fill="#ffffff" stroke="#17251f" stroke-width="1"/>
+        <rect x="244" y="240" width="44" height="14" rx="2" fill="transparent" stroke="rgba(23,37,31,0.40)" stroke-width="0.8"/>
+        <text x="266" y="251" fill="#17251f" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">FETCH</text>
+        <text x="312" y="272" fill="#17251f" font-size="12" font-weight="600" font-family="'DM Sans', system-ui, sans-serif" text-anchor="middle">Collect articles</text>
+        <text x="312" y="286" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle">dedupe · fetch · embed</text>
+        <rect x="428" y="232" width="152" height="64" rx="6" fill="#f5f5f0"/>
+        <rect x="428" y="232" width="152" height="64" rx="6" fill="rgba(71,124,42,0.08)" stroke="#477c2a" stroke-width="1"/>
+        <rect x="436" y="240" width="32" height="14" rx="2" fill="transparent" stroke="rgba(71,124,42,0.50)" stroke-width="0.8"/>
+        <text x="452" y="251" fill="#477c2a" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">LLM</text>
+        <text x="504" y="272" fill="#17251f" font-size="12" font-weight="600" font-family="'DM Sans', system-ui, sans-serif" text-anchor="middle">Group into events</text>
+        <text x="504" y="286" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle">new articles → groups</text>
+        <rect x="620" y="232" width="152" height="64" rx="6" fill="#f5f5f0"/>
+        <rect x="620" y="232" width="152" height="64" rx="6" fill="#ffffff" stroke="#17251f" stroke-width="1"/>
+        <rect x="628" y="240" width="32" height="14" rx="2" fill="transparent" stroke="rgba(23,37,31,0.40)" stroke-width="0.8"/>
+        <text x="644" y="251" fill="#17251f" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">LLM</text>
+        <text x="696" y="272" fill="#17251f" font-size="12" font-weight="600" font-family="'DM Sans', system-ui, sans-serif" text-anchor="middle">Resolve + summarize</text>
+        <text x="696" y="286" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle">link or new · score</text>
+        <rect x="812" y="232" width="152" height="64" rx="6" fill="#f5f5f0"/>
+        <rect x="812" y="232" width="152" height="64" rx="6" fill="#ffffff" stroke="#17251f" stroke-width="1"/>
+        <rect x="820" y="240" width="32" height="14" rx="2" fill="transparent" stroke="rgba(23,37,31,0.40)" stroke-width="0.8"/>
+        <text x="836" y="251" fill="#17251f" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">LLM</text>
+        <text x="888" y="272" fill="#17251f" font-size="12" font-weight="600" font-family="'DM Sans', system-ui, sans-serif" text-anchor="middle">Match keywords</text>
+        <text x="888" y="286" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle">IPTC media topics</text>
+        <rect x="1072" y="232" width="160" height="64" rx="6" fill="#f5f5f0"/>
+        <rect x="1072" y="232" width="160" height="64" rx="6" fill="rgba(23,37,31,0.03)" stroke="rgba(23,37,31,0.30)" stroke-width="1"/>
+        <rect x="1080" y="240" width="32" height="14" rx="2" fill="transparent" stroke="rgba(23,37,31,0.22)" stroke-width="0.8"/>
+        <text x="1096" y="251" fill="#59665d" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+        <text x="1152" y="272" fill="#17251f" font-size="12" font-weight="600" font-family="'DM Sans', system-ui, sans-serif" text-anchor="middle">LLM endpoints</text>
+        <text x="1152" y="286" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle">DeepSeek · Ollama</text>
+        <rect x="1072" y="432" width="160" height="64" rx="6" fill="#f5f5f0"/>
+        <rect x="1072" y="432" width="160" height="64" rx="6" fill="rgba(23,37,31,0.03)" stroke="rgba(23,37,31,0.30)" stroke-width="1"/>
+        <rect x="1080" y="440" width="32" height="14" rx="2" fill="transparent" stroke="rgba(23,37,31,0.22)" stroke-width="0.8"/>
+        <text x="1096" y="451" fill="#59665d" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">OBS</text>
+        <text x="1152" y="472" fill="#17251f" font-size="12" font-weight="600" font-family="'DM Sans', system-ui, sans-serif" text-anchor="middle">Langfuse</text>
+        <text x="1152" y="486" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle">traces · judger scores</text>
+        <rect x="236" y="432" width="728" height="64" rx="6" fill="#f5f5f0"/>
+        <rect x="236" y="432" width="728" height="64" rx="6" fill="rgba(23,37,31,0.05)" stroke="#66726b" stroke-width="1"/>
+        <rect x="244" y="440" width="24" height="14" rx="2" fill="transparent" stroke="rgba(102,114,107,0.50)" stroke-width="0.8"/>
+        <text x="256" y="451" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="600" y="472" fill="#17251f" font-size="12" font-weight="600" font-family="'DM Sans', system-ui, sans-serif" text-anchor="middle">Postgres 18 · pgvector · ltree</text>
+        <text x="600" y="486" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" text-anchor="middle">articles · events · IPTC keyword tree</text>
+        <text x="1016" y="96" fill="#66726b" font-size="14" font-style="italic" font-family="'DM Sans', system-ui, sans-serif">LLMs see short refs (A_1, E_1),</text>
+        <text x="1016" y="116" fill="#66726b" font-size="14" font-style="italic" font-family="'DM Sans', system-ui, sans-serif">never database UUIDs.</text>
+        <path d="M 1152,124 V 228" fill="none" stroke="rgba(23,37,31,0.30)" stroke-width="1" stroke-dasharray="4,3"/>
+        <circle cx="1152" cy="232" r="2" fill="#66726b"/>
+        <text x="1016" y="548" fill="#66726b" font-size="14" font-style="italic" font-family="'DM Sans', system-ui, sans-serif">Judgers score every output in</text>
+        <text x="1016" y="568" fill="#66726b" font-size="14" font-style="italic" font-family="'DM Sans', system-ui, sans-serif">a background task; the build</text>
+        <text x="1016" y="588" fill="#66726b" font-size="14" font-style="italic" font-family="'DM Sans', system-ui, sans-serif">response never waits.</text>
+        <path d="M 1152,532 V 500" fill="none" stroke="rgba(23,37,31,0.30)" stroke-width="1" stroke-dasharray="4,3"/>
+        <circle cx="1152" cy="496" r="2" fill="#66726b"/>
+        <line x1="44" y1="656" x2="1236" y2="656" stroke="rgba(23,37,31,0.10)" stroke-width="0.8"/>
+        <text x="44" y="676" fill="#66726b" font-size="10" font-family="'DM Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="124" y="668" width="14" height="10" rx="2" fill="rgba(71,124,42,0.08)" stroke="#477c2a" stroke-width="1"/>
+        <text x="144" y="676" fill="#66726b" font-size="11" font-family="'DM Sans', system-ui, sans-serif">Focal: event grouping</text>
+        <rect x="292" y="668" width="14" height="10" rx="2" fill="#ffffff" stroke="#17251f" stroke-width="1"/>
+        <text x="312" y="676" fill="#66726b" font-size="11" font-family="'DM Sans', system-ui, sans-serif">Pipeline step</text>
+        <rect x="416" y="668" width="14" height="10" rx="2" fill="rgba(23,37,31,0.05)" stroke="#66726b" stroke-width="1"/>
+        <text x="436" y="676" fill="#66726b" font-size="11" font-family="'DM Sans', system-ui, sans-serif">Store</text>
+        <rect x="492" y="668" width="14" height="10" rx="2" fill="rgba(23,37,31,0.03)" stroke="rgba(23,37,31,0.30)" stroke-width="1"/>
+        <text x="512" y="676" fill="#66726b" font-size="11" font-family="'DM Sans', system-ui, sans-serif">External service</text>
+        <rect x="632" y="668" width="14" height="10" rx="2" fill="rgba(102,114,107,0.10)" stroke="#59665d" stroke-width="1"/>
+        <text x="652" y="676" fill="#66726b" font-size="11" font-family="'DM Sans', system-ui, sans-serif">Scheduler</text>
+        <line x1="732" y1="673" x2="760" y2="673" stroke="#477c2a" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <text x="766" y="676" fill="#66726b" font-size="11" font-family="'DM Sans', system-ui, sans-serif">Event path</text>
+        <line x1="852" y1="673" x2="880" y2="673" stroke="#2f5f7a" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="886" y="676" fill="#66726b" font-size="11" font-family="'DM Sans', system-ui, sans-serif">HTTP API</text>
+        <line x1="960" y1="673" x2="988" y2="673" stroke="#66726b" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="994" y="676" fill="#66726b" font-size="11" font-family="'DM Sans', system-ui, sans-serif">Call / data</text>
+        <line x1="1084" y1="673" x2="1112" y2="673" stroke="#66726b" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <text x="1118" y="676" fill="#66726b" font-size="11" font-family="'DM Sans', system-ui, sans-serif">Background</text>
+      </svg></div>
+    </figure>
+  </main>
+</body>
+</html>
