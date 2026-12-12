@@ -1,0 +1,14 @@
+# Keeps the actions in .github/workflows up to date. setup-uv publishes no
+# major-version tags (only full releases like v10.4.2), so it has to be bumped here.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "CI"
