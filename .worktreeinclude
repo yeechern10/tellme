@@ -6,3 +6,5 @@ apps/back/.env
 
 # Airflow stack settings (SMTP, API URL)
 apps/dags/.env
+
+**/.env
