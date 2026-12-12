@@ -5,7 +5,7 @@ the caller's own user id (403 for any other id, including ids that do not exist)
 invalid country codes are 422.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Optional
 from uuid import UUID
 
@@ -20,7 +20,8 @@ from ...db.insert_record import upsert_company
 from ...core.interest_import import EXPORT_PROMPT, import_interests
 from ...db.interests import forget_topic, learned_topics
 from ...db.retrieve import get_locations, list_feed_events
-from ...schemas import CompanyShow, FeedResponse, LocationShow, feed_event_show
+from ...schemas import CompanyShow, FeedResponse, LocationShow, TodayResponse, feed_event_show, today_event_show
+from ...db.today import list_today_events
 from ...core.config import Settings
 from ..deps import AuthLimiters, Session, current_session, get_limiters, get_settings, own_user
 from .events import resolve_location_code
@@ -293,6 +294,19 @@ def import_user_interests(request: Request, user_id: UUID, payload: InterestImpo
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
     return {"items": items}
+
+
+@router.get("/users/{user_id}/today", response_model=TodayResponse, dependencies=OWN)
+def get_today(request: Request, user_id: UUID,
+              since: Optional[datetime] = Query(None, description="Events updated at or after this time "
+                                                                  "(default: the last 24 hours)"),
+              settings: Settings = Depends(get_settings)) -> TodayResponse:
+    """Stored events matching the user's pinned and top learned interests, ranked (see `app/db/today.py`)."""
+    since = since or datetime.now(UTC) - timedelta(hours=24)
+    with request.app.state.db.connection() as conn:
+        items = list_today_events(cursor_of(conn), user_id, since, settings.TODAY_MAX_EVENTS,
+                                  settings.INTEREST_HALF_LIFE_DAYS, settings.DIGEST_LEARNED_TOPICS_PER_USER)
+    return TodayResponse(events=[today_event_show(e, rank, matched) for e, rank, matched in items])
 
 
 @router.get("/users/{user_id}/feed", response_model=FeedResponse, dependencies=OWN)

@@ -73,6 +73,21 @@ class FeedResponse(BaseModel):
     events: list[FeedEventShow]
 
 
+class TodayMatch(BaseModel):
+    type: str
+    label: str
+    how: str = Field(..., description="'pinned' (a follow) or 'learned'")
+
+
+class TodayEventShow(StoredEventShow):
+    rank: float = Field(..., description="Sum of matched interest weights times (0.5 + importance)")
+    matched_by: list[TodayMatch]
+
+
+class TodayResponse(BaseModel):
+    events: list[TodayEventShow]
+
+
 class LocationNode(LocationShow):
     country_code: str
     parent_code: str | None = Field(None, description="The country's code for a subdivision")
@@ -130,6 +145,11 @@ def _entity_fields(event: Event) -> dict:
 
 def stored_event_show(event: Event) -> StoredEventShow:
     return StoredEventShow(id=event.id, **_event_fields(event), **_entity_fields(event))
+
+
+def today_event_show(event: Event, rank: float, matched_by: list[dict]) -> TodayEventShow:
+    return TodayEventShow(id=event.id, **_event_fields(event), **_entity_fields(event), rank=rank,
+                          matched_by=matched_by)
 
 
 def feed_event_show(event: Event, matched_by: list[dict]) -> FeedEventShow:

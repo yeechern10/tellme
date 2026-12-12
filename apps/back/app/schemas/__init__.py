@@ -1,7 +1,8 @@
 from .request import EventRequest
 from .response import (ArticleShow, CompanyNode, CompanyShow, EventResponse, FeedEventShow, FeedMatch, FeedResponse,
                        KeywordNode, KeywordShow, LocationNode, LocationShow, StoredEventResponse, StoredEventShow,
-                       build_event_response, build_keyword_nodes, feed_event_show, stored_event_show)
+                       build_event_response, build_keyword_nodes, feed_event_show, stored_event_show,
+                       TodayEventShow, TodayMatch, TodayResponse, today_event_show)
 
 __all__ = [
     "EventRequest",
@@ -21,5 +22,9 @@ __all__ = [
     "build_event_response",
     "build_keyword_nodes",
     "feed_event_show",
+    "TodayEventShow",
+    "TodayMatch",
+    "TodayResponse",
+    "today_event_show",
     "stored_event_show",
 ]
