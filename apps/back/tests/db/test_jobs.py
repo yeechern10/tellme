@@ -144,11 +144,17 @@ def client(app_db):
 def test_job_api_submit_poll_and_duplicate(client):
     c, release = client
     body = REQUEST.model_dump()
-    first = c.post("/v1/jobs", json=body)
+    assert c.post("/v1/jobs", json=body).status_code == 401  # a paid build needs a session
+    assert c.post("/v1/jobs", json=body, headers={"Authorization": "Bearer nope"}).status_code == 401
+    signed_up = c.post("/v1/auth/signup", json={"username": "runner", "password": "password-123"}).json()
+    h = {"Authorization": f"Bearer {signed_up['token']}"}
+    first = c.post("/v1/jobs", json=body, headers=h)
     assert first.status_code == 202 and first.json()["status"] == "queued"
     job_id = first.json()["job_id"]
-    duplicate = c.post("/v1/jobs", json=body)
+    duplicate = c.post("/v1/jobs", json=body, headers=h)
     assert duplicate.status_code == 200 and duplicate.json()["job_id"] == job_id
+    assert str(c.app.state.jobs.store.get(job_id)["user_id"]) == signed_up["user"]["id"]  # audit
+    assert "user_id" not in c.get(f"/v1/jobs/{job_id}").json()  # reading stays open and shows no owner
 
     release.set()
     wait_for(lambda: c.get(f"/v1/jobs/{job_id}").json()["status"] == "succeeded")
@@ -156,7 +162,7 @@ def test_job_api_submit_poll_and_duplicate(client):
     assert job["request"] == body and job["failed_events"] == [] and job["error"] is None
     assert job["result"]["events"][0]["title"] == "Rate decision"
     assert c.get(f"/v1/jobs/{uuid4()}").status_code == 404
-    assert c.post("/v1/jobs", json={"query_list": []}).status_code == 422
+    assert c.post("/v1/jobs", json={"query_list": []}, headers=h).status_code == 422
 
 
 def test_list_events_returns_stored_events_newest_first(client, app_db):

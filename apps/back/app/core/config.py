@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     JOB_RETENTION_DAYS: int = 30  # finished jobs older than this are deleted at startup
     # POST /v1/jobs:subscriptions searches at most this many subscribed companies/locations (EventRequest allows 20)
     SUBSCRIPTION_MAX_QUERIES: Annotated[int, Field(ge=1, le=20)] = 20
+    SESSION_TTL_DAYS: Annotated[int, Field(ge=1)] = 30  # fixed at login; activity does not extend it
+    # Failed logins / password checks allowed per window, per account and per client IP (in memory, one process)
+    LOGIN_MAX_FAILURES_PER_ACCOUNT: Annotated[int, Field(ge=1)] = 10
+    LOGIN_MAX_FAILURES_PER_IP: Annotated[int, Field(ge=1)] = 50
+    LOGIN_FAILURE_WINDOW_SECONDS: Annotated[float, Field(gt=0)] = 900
     AGENT_TEMPERATURE: float = 0.2  # extraction and classification: little variation wanted
     JUDGER_TEMPERATURE: float = 0.0  # scores should be repeatable
     AGENT_SOURCE: str = "deepseek"

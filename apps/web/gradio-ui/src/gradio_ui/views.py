@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Optional
 
 EVENT_COLUMNS = ["Last published (UTC)", "Importance", "Title", "Articles", "Keywords"]
+FEED_COLUMNS = EVENT_COLUMNS + ["Matched by"]
 TIME_RANGES = [("Past day", "pd"), ("Past week", "pw"), ("Past month", "pm"), ("Past year", "py")]
 FINISHED = ("succeeded", "failed")
 
@@ -106,3 +107,53 @@ def job_results_markdown(job: dict) -> str:
         return ""
     events = sorted(job["result"]["events"], key=lambda e: e["importance_score"], reverse=True)
     return "\n\n---\n\n".join(event_markdown(e) for e in events) or "No events found."
+
+
+def country_choices(nodes: list[dict]) -> list[tuple[str, str]]:
+    """Countries only, by name, for a profile's country; first entry clears it."""
+    countries = sorted((n for n in nodes if n["kind"] == "country"), key=lambda n: n["name"])
+    return [("Not set", "")] + [(f"{n['name']} ({n['code']})", n["code"]) for n in countries]
+
+
+def follow_location_choices(nodes: list[dict]) -> list[tuple[str, str]]:
+    """Every country and subdivision (subdivisions indented), without counts, to follow."""
+    return [((" " if n["kind"] == "subdivision" else "") + f"{n['name']} ({n['code']})", n["code"]) for n in nodes]
+
+
+def follow_keyword_choices(nodes: list[dict]) -> list[tuple[str, str]]:
+    """The keyword tree, indented, without counts, to follow."""
+    return [("\u2003" * (n["depth"] - 1) + n["label"], n["source_id"]) for n in nodes]
+
+
+def matched_by_text(matched_by: list[dict]) -> str:
+    return ", ".join(f"{m['type']}: {m['label']}" for m in matched_by)
+
+
+def feed_rows(events: list[dict]) -> list[list]:
+    return [row + [matched_by_text(event.get("matched_by", []))]
+            for row, event in zip(event_rows(events), events, strict=True)]
+
+
+def subscription_choices(subs: dict) -> dict[str, list[tuple[str, str]]]:
+    """What can be unfollowed: keywords by source_id, locations by code, companies by id."""
+    return {
+        "keywords": [(" › ".join(k["path"]), k["source_id"]) for k in subs["keywords"]],
+        "locations": [(f"{loc['name']} ({loc['code']})", loc["code"]) for loc in subs["locations"]],
+        "companies": [(c["name"], c["id"]) for c in subs["companies"]],
+    }
+
+
+def subscriptions_markdown(subs: dict) -> str:
+    choices = subscription_choices(subs)
+    if not any(choices.values()):
+        return "You follow nothing yet. Follow keywords, places or companies below; your feed shows matching events."
+    lines = []
+    for title, key in (("Keywords", "keywords"), ("Locations", "locations"), ("Companies", "companies")):
+        shown = ", ".join(label for label, _ in choices[key]) or "none"
+        lines.append(f"**{title}:** {shown}")
+    return "\n\n".join(lines)
+
+
+def account_markdown(user: dict) -> str:
+    details = " · ".join(x for x in (user.get("country_code"), user.get("user_language")) if x)
+    return f"Logged in as **{user['username']}**" + (f" ({details})" if details else "")

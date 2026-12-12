@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from gradio_ui import build_ui, views
-from gradio_ui.client import ApiError, TellMeClient
+from gradio_ui.client import ApiError, AuthError, TellMeClient
 
 EVENT = {
     "id": "0193-e1", "title": "Rate cut", "summary": "The bank cut rates.", "importance_score": 0.8123,
@@ -132,3 +132,118 @@ def test_job_views():
 
 def test_build_ui_constructs(api):
     assert isinstance(build_ui(api[0]), gr.Blocks)
+
+
+USER = {"id": "u1", "username": "ana", "country_code": "MY", "user_language": "en",
+        "created_at": "2026-12-12T00:00:00Z"}
+SUBS = {"keywords": [{"source_id": "medtop:0401", "label": "interest rates", "path": ["economy", "interest rates"],
+                      "interest_level": None}],
+        "locations": [{"code": "US-CA", "name": "California", "kind": "subdivision"}],
+        "companies": [{"id": "c1", "name": "Nvidia"}]}
+FEED_EVENT = {**STORED, "matched_by": [{"type": "company", "label": "Nvidia"},
+                                       {"type": "location", "label": "California"}]}
+
+
+@pytest.fixture
+def auth_api():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        path, method = request.url.path, request.method
+        authorized = request.headers.get("authorization") == "Bearer t1"
+        if path == "/v1/auth/login":
+            body = json.loads(request.content)
+            if body["password"] != "password-123":
+                return httpx.Response(401, json={"detail": "invalid username or password"})
+            return httpx.Response(200, json={"token": "t1", "expires_at": "2027-01-11T00:00:00Z", "user": USER})
+        if path == "/v1/auth/signup":
+            return httpx.Response(409, json={"detail": "username already taken"})
+        if path == "/v1/auth/logout":
+            return httpx.Response(204)
+        if path == "/v1/keywords":
+            return httpx.Response(200, json=KEYWORDS)
+        if not authorized and (path.startswith("/v1/users") or path.startswith("/v1/auth") or method == "POST"):
+            return httpx.Response(401, json={"detail": "session expired or invalid: log in again"})
+        if path == "/v1/auth/me":
+            return httpx.Response(200, json=USER)
+        if path == "/v1/users/u1/subscriptions":
+            return httpx.Response(200, json=SUBS)
+        if path == "/v1/users/u1/feed":
+            return httpx.Response(200, json={"events": [FEED_EVENT]})
+        if path == "/v1/users/u1/password":
+            return httpx.Response(403, json={"detail": "current password is wrong"})
+        if path == "/v1/users/u1/companies" and method == "PUT":
+            return httpx.Response(200, json={"id": "c2", "name": "OpenAI"})
+        if path == "/v1/users/u1" and method == "PATCH":
+            return httpx.Response(200, json={**USER, **json.loads(request.content)})
+        if path.startswith("/v1/users/u1"):
+            return httpx.Response(204)
+        if path in ("/v1/jobs", "/v1/jobs:subscriptions"):
+            return httpx.Response(202, json={"job_id": "j2", "status": "queued"})
+        return httpx.Response(500, text="boom")
+
+    return TellMeClient("http://api.test", transport=httpx.MockTransport(handler)), calls
+
+
+def test_login_and_token_per_call(auth_api):
+    client, calls = auth_api
+    with pytest.raises(AuthError, match="invalid username or password"):
+        client.login("ana", "wrong")
+    opened = client.login("ana", "password-123")
+    assert opened["token"] == "t1"
+    assert "authorization" not in calls[-1].headers  # login itself sends no token
+    assert client.me("t1") == USER and calls[-1].headers["authorization"] == "Bearer t1"
+    client.list_keywords()
+    assert "authorization" not in calls[-1].headers  # the shared client never keeps a token
+    with pytest.raises(AuthError):
+        client.me("expired")
+
+
+def test_user_calls(auth_api):
+    client, calls = auth_api
+    assert client.get_subscriptions("t1", "u1") == SUBS
+    assert client.get_feed("t1", "u1", limit=5, offset=10) == [FEED_EVENT]
+    assert dict(calls[-1].url.params) == {"limit": "5", "offset": "10"}
+    assert client.subscribe_keyword("t1", "u1", "medtop:04") is None  # 204
+    assert calls[-1].method == "PUT" and calls[-1].url.path == "/v1/users/u1/keywords/medtop:04"
+    client.unsubscribe_location("t1", "u1", "US-CA")
+    assert calls[-1].method == "DELETE"
+    assert client.subscribe_company("t1", "u1", "OpenAI")["id"] == "c2"
+    assert json.loads(calls[-1].content) == {"name": "OpenAI"}
+    assert client.update_user("t1", "u1", user_language="fr")["user_language"] == "fr"
+    with pytest.raises(ApiError, match="403.*current password is wrong") as wrong:
+        client.change_password("t1", "u1", "bad", "new-password")
+    assert not isinstance(wrong.value, AuthError)  # a wrong password must not end the session
+    client.delete_user("t1", "u1")
+    client.logout("t1")
+    with pytest.raises(ApiError, match="409.*taken"):
+        client.signup("ana", "password-123")
+    assert client.submit_job(["q"], "pd", "en", token="t1")["job_id"] == "j2"
+    assert calls[-1].headers["authorization"] == "Bearer t1"
+    assert client.submit_subscription_job("pw", "en", "t1")["job_id"] == "j2"
+    assert json.loads(calls[-1].content) == {"time_range": "pw", "language": "en"}
+    with pytest.raises(AuthError):
+        client.submit_job(["q"], "pd", "en")  # a paid build without a session
+
+
+def test_account_and_feed_views():
+    assert views.account_markdown(USER) == "Logged in as **ana** (MY · en)"
+    assert views.account_markdown({**USER, "country_code": None, "user_language": None}) == "Logged in as **ana**"
+    assert views.country_choices(LOCATIONS) == [("Not set", ""), ("United States (US)", "US")]
+    assert views.follow_location_choices(LOCATIONS) == [("United States (US)", "US"), (" California (US-CA)", "US-CA")]
+    assert views.follow_keyword_choices(KEYWORDS) == [("economy", "medtop:04"), (" interest rates", "medtop:0401")]
+    assert views.matched_by_text(FEED_EVENT["matched_by"]) == "company: Nvidia, location: California"
+    rows = views.feed_rows([FEED_EVENT])
+    assert rows[0][2] == "Rate cut" and rows[0][-1] == "company: Nvidia, location: California"
+    assert len(views.FEED_COLUMNS) == len(rows[0])
+    assert views.subscription_choices(SUBS) == {"keywords": [("economy › interest rates", "medtop:0401")],
+                                                "locations": [("California (US-CA)", "US-CA")],
+                                                "companies": [("Nvidia", "c1")]}
+    md = views.subscriptions_markdown(SUBS)
+    assert "**Companies:** Nvidia" in md and "**Locations:** California (US-CA)" in md
+    assert "follow nothing" in views.subscriptions_markdown({"keywords": [], "locations": [], "companies": []})
+
+
+def test_build_ui_with_secret(auth_api):
+    assert isinstance(build_ui(auth_api[0], session_secret="s"), gr.Blocks)

@@ -31,8 +31,8 @@ class FakeJobs:
     def __init__(self):
         self.submitted = []
 
-    def submit(self, request):
-        self.submitted.append(request)
+    def submit(self, request, user_id=None):
+        self.submitted.append((request, user_id))
         return {"id": uuid4(), "status": "queued"}, True
 
 
@@ -92,8 +92,8 @@ def stored(app_db):
     return {**ids, "nvidia": nvidia, "anthropic": anthropic}
 
 
-def titles(api, path="/v1/events", **params):
-    response = api.get(path, params=params)
+def titles(api, path="/v1/events", headers=None, **params):
+    response = api.get(path, params=params, headers=headers)
     assert response.status_code == 200, response.text
     return [e["title"] for e in response.json()["events"]]
 
@@ -140,64 +140,70 @@ def test_location_and_company_lists_used_only(api, app_db, stored):
     assert [c["name"] for c in api.get("/v1/companies", params={"query": "green"}).json()] == ["Nvidia"]
 
 
+def new_user(api, name="ana", **profile) -> tuple[str, dict]:
+    """Sign up; returns the user id and the headers that act as that user."""
+    response = api.post("/v1/auth/signup", json={"username": name, "password": "password-123", **profile})
+    assert response.status_code == 201, response.text
+    body = response.json()
+    return body["user"]["id"], {"Authorization": f"Bearer {body['token']}"}
+
+
 def test_user_crud_and_errors(api, stored):
-    created = api.post("/v1/users", json={"username": "ana", "country_code": "my", "user_language": "en"})
-    assert created.status_code == 201
-    user = created.json()
-    assert user["country_code"] == "MY"
-    assert api.post("/v1/users", json={"username": "ana"}).status_code == 409
-    assert api.post("/v1/users", json={"username": "bo", "country_code": "ZZ"}).status_code == 422
-    assert api.post("/v1/users", json={"username": "bo", "country_code": "US-CA"}).status_code == 422  # not a country
-    assert api.get(f"/v1/users/{user['id']}").json() == user
-    patched = api.patch(f"/v1/users/{user['id']}", json={"country_code": "US"}).json()
+    uid, h = new_user(api, "ana", country_code="my", user_language="en")
+    user = api.get(f"/v1/users/{uid}", headers=h).json()
+    assert user["country_code"] == "MY" and user["username"] == "ana" and "password_hash" not in user
+    assert api.post("/v1/auth/signup", json={"username": "bob", "password": "password-123",
+                                              "country_code": "ZZ"}).status_code == 422
+    assert api.post("/v1/auth/signup", json={"username": "bob", "password": "password-123",
+                                              "country_code": "US-CA"}).status_code == 422  # not a country
+    patched = api.patch(f"/v1/users/{uid}", json={"country_code": "US"}, headers=h).json()
     assert patched["country_code"] == "US" and patched["username"] == "ana"
-    api.post("/v1/users", json={"username": "cy"})
-    assert api.patch(f"/v1/users/{user['id']}", json={"username": "cy"}).status_code == 409
-    missing = uuid4()
+    new_user(api, "cyd")
+    assert api.patch(f"/v1/users/{uid}", json={"username": "CYD"}, headers=h).status_code == 409  # any case
+    assert api.patch(f"/v1/users/{uid}", json={"username": "admin"}, headers=h).status_code == 422  # reserved
+    assert api.patch(f"/v1/users/{uid}", json={"username": " Ana.New "}, headers=h).json()["username"] == "ana.new"
+    other = str(uuid4())  # a user id that is not the caller's, existing or not: 403, never a 404 probe
     for method, path in (("get", ""), ("patch", ""), ("delete", ""), ("get", "/subscriptions"), ("get", "/feed"),
                          ("put", "/locations/US"), ("put", "/keywords/medtop:04")):
         kwargs = {"json": {}} if method == "patch" else {}
-        assert getattr(api, method)(f"/v1/users/{missing}{path}", **kwargs).status_code == 404, (method, path)
-    assert api.delete(f"/v1/users/{user['id']}").status_code == 204
-    assert api.get(f"/v1/users/{user['id']}").status_code == 404
-
-
-def new_user(api, name="ana") -> str:
-    return api.post("/v1/users", json={"username": name}).json()["id"]
+        assert getattr(api, method)(f"/v1/users/{other}{path}", headers=h, **kwargs).status_code == 403
+        assert getattr(api, method)(f"/v1/users/{uid}{path}", **kwargs).status_code == 401  # no token
+    assert api.delete(f"/v1/users/{uid}", headers=h).status_code == 204
+    assert api.get(f"/v1/users/{uid}", headers=h).status_code == 401  # its sessions went with it
 
 
 def test_subscriptions(api, stored):
-    uid = new_user(api)
-    assert api.put(f"/v1/users/{uid}/keywords/medtop:0401", json={"interest_level": 0.8}).status_code == 204
-    assert api.put(f"/v1/users/{uid}/keywords/medtop:nope").status_code == 422
-    assert api.put(f"/v1/users/{uid}/locations/us-ca").status_code == 204
-    assert api.put(f"/v1/users/{uid}/locations/ZZ").status_code == 422
-    followed = api.put(f"/v1/users/{uid}/companies", json={"name": "NVIDIA Corporation"}).json()
+    uid, h = new_user(api)
+    assert api.put(f"/v1/users/{uid}/keywords/medtop:0401", json={"interest_level": 0.8}, headers=h).status_code == 204
+    assert api.put(f"/v1/users/{uid}/keywords/medtop:nope", headers=h).status_code == 422
+    assert api.put(f"/v1/users/{uid}/locations/us-ca", headers=h).status_code == 204
+    assert api.put(f"/v1/users/{uid}/locations/ZZ", headers=h).status_code == 422
+    followed = api.put(f"/v1/users/{uid}/companies", json={"name": "NVIDIA Corporation"}, headers=h).json()
     assert followed == {"id": str(stored["nvidia"]), "name": "Nvidia"}  # an existing company, by normalized name
-    new = api.put(f"/v1/users/{uid}/companies", json={"name": "OpenAI", "aliases": ["Open AI"]}).json()
+    new = api.put(f"/v1/users/{uid}/companies", json={"name": "OpenAI", "aliases": ["Open AI"]}, headers=h).json()
     assert new["name"] == "OpenAI"  # created before any event mentions it
-    subs = api.get(f"/v1/users/{uid}/subscriptions").json()
+    subs = api.get(f"/v1/users/{uid}/subscriptions", headers=h).json()
     assert subs["keywords"] == [{"source_id": "medtop:0401", "label": "interest rates",
                                  "path": ["economy", "interest rates"], "interest_level": pytest.approx(0.8)}]
     assert subs["locations"] == [{"code": "US-CA", "name": "California", "kind": "subdivision"}]
     assert [c["name"] for c in subs["companies"]] == ["Nvidia", "OpenAI"]
 
-    assert api.delete(f"/v1/users/{uid}/keywords/medtop:0401").status_code == 204
-    assert api.delete(f"/v1/users/{uid}/locations/US-CA").status_code == 204
-    assert api.delete(f"/v1/users/{uid}/companies/{new['id']}").status_code == 204
-    subs = api.get(f"/v1/users/{uid}/subscriptions").json()
+    assert api.delete(f"/v1/users/{uid}/keywords/medtop:0401", headers=h).status_code == 204
+    assert api.delete(f"/v1/users/{uid}/locations/US-CA", headers=h).status_code == 204
+    assert api.delete(f"/v1/users/{uid}/companies/{new['id']}", headers=h).status_code == 204
+    subs = api.get(f"/v1/users/{uid}/subscriptions", headers=h).json()
     assert subs["keywords"] == subs["locations"] == [] and [c["name"] for c in subs["companies"]] == ["Nvidia"]
 
 
 def test_feed_matches_subscriptions_with_reasons(api, stored):
-    uid = new_user(api)
-    assert titles(api, f"/v1/users/{uid}/feed") == []  # no subscriptions, no events
+    uid, h = new_user(api)
+    assert titles(api, f"/v1/users/{uid}/feed", headers=h) == []  # no subscriptions, no events
 
-    api.put(f"/v1/users/{uid}/keywords/medtop:04")  # economy: includes interest rates below it
-    api.put(f"/v1/users/{uid}/locations/US-CA")  # a subdivision: not the country-level 'US jobs' on its own
-    api.put(f"/v1/users/{uid}/locations/MY")  # a country: includes Selangor
-    api.put(f"/v1/users/{uid}/companies", json={"name": "Nvidia"})
-    feed = api.get(f"/v1/users/{uid}/feed").json()["events"]
+    api.put(f"/v1/users/{uid}/keywords/medtop:04", headers=h)  # economy: includes interest rates below it
+    api.put(f"/v1/users/{uid}/locations/US-CA", headers=h)  # a subdivision: not the country-level 'US jobs' on its own
+    api.put(f"/v1/users/{uid}/locations/MY", headers=h)  # a country: includes Selangor
+    api.put(f"/v1/users/{uid}/companies", json={"name": "Nvidia"}, headers=h)
+    feed = api.get(f"/v1/users/{uid}/feed", headers=h).json()["events"]
     assert [e["title"] for e in feed] == ["CA chips", "US jobs", "KL launch"]
     by_title = {e["title"]: e["matched_by"] for e in feed}
     assert by_title["CA chips"] == [{"type": "company", "label": "Nvidia"}, {"type": "keyword", "label": "economy"},
@@ -206,11 +212,11 @@ def test_feed_matches_subscriptions_with_reasons(api, stored):
     assert by_title["KL launch"] == [{"type": "location", "label": "Malaysia"}]
     assert feed[0]["companies"] == [{"id": str(stored["nvidia"]), "name": "Nvidia"}]
 
-    assert titles(api, f"/v1/users/{uid}/feed", since="2026-12-11T00:00:00Z") == ["CA chips"]
-    assert titles(api, f"/v1/users/{uid}/feed", limit=1, offset=1) == ["US jobs"]
+    assert titles(api, f"/v1/users/{uid}/feed", headers=h, since="2026-12-11T00:00:00Z") == ["CA chips"]
+    assert titles(api, f"/v1/users/{uid}/feed", headers=h, limit=1, offset=1) == ["US jobs"]
 
-    api.put(f"/v1/users/{uid}/locations/US")  # now the whole country: adds 'TX storm', one reason per subscription
-    feed = {e["title"]: e["matched_by"] for e in api.get(f"/v1/users/{uid}/feed").json()["events"]}
+    api.put(f"/v1/users/{uid}/locations/US", headers=h)  # now the whole country: adds 'TX storm', one reason per subscription
+    feed = {e["title"]: e["matched_by"] for e in api.get(f"/v1/users/{uid}/feed", headers=h).json()["events"]}
     assert "TX storm" in feed
     assert feed["CA chips"] == [{"type": "company", "label": "Nvidia"}, {"type": "keyword", "label": "economy"},
                                 {"type": "location", "label": "California"},
@@ -218,16 +224,20 @@ def test_feed_matches_subscriptions_with_reasons(api, stored):
 
 
 def test_subscription_job_queries(api, stored):
-    assert api.post("/v1/jobs:subscriptions", json={}).status_code == 422  # nobody follows anything
-    a, b = new_user(api, "a"), new_user(api, "b")
-    for uid in (a, b):
-        api.put(f"/v1/users/{uid}/companies", json={"name": "Nvidia"})
-    api.put(f"/v1/users/{a}/locations/US-CA")
-    api.put(f"/v1/users/{a}/locations/MY")
-    api.put(f"/v1/users/{a}/companies", json={"name": "Anthropic"})
-    response = api.post("/v1/jobs:subscriptions", json={"time_range": "pw"})
+    assert api.post("/v1/jobs:subscriptions", json={}).status_code == 401  # paid: needs a session
+    a, ha = new_user(api, "amy")
+    b, hb = new_user(api, "ben")
+    assert api.post("/v1/jobs:subscriptions", json={}, headers=ha).status_code == 422  # amy follows nothing yet
+    api.put(f"/v1/users/{b}/companies", json={"name": "OpenAI"}, headers=hb)  # ben's: never in amy's job
+    api.put(f"/v1/users/{b}/locations/US-TX", headers=hb)
+    api.put(f"/v1/users/{a}/companies", json={"name": "Nvidia"}, headers=ha)
+    api.put(f"/v1/users/{a}/locations/US-CA", headers=ha)
+    api.put(f"/v1/users/{a}/locations/MY", headers=ha)
+    api.put(f"/v1/users/{a}/companies", json={"name": "Anthropic"}, headers=ha)
+    response = api.post("/v1/jobs:subscriptions", json={"time_range": "pw"}, headers=ha)
     assert response.status_code == 202
-    (request,) = api.app.state.jobs.submitted
-    # Most-followed first, then by text; capped at SUBSCRIPTION_MAX_QUERIES (3 here).
-    assert request.query_list == ["Nvidia", "Anthropic", "California, United States"]
+    ((request, submitter),) = api.app.state.jobs.submitted
+    # Only the caller's follows: companies first, then locations, each by text; capped (3 here).
+    assert request.query_list == ["Anthropic", "Nvidia", "California, United States"]
     assert (request.time_range, request.language) == ("pw", "en")
+    assert str(submitter) == a
