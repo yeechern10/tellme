@@ -73,7 +73,7 @@ def job_markdown(job: dict) -> str:
     lines = [f"**Job** `{job['job_id']}` · **Status** {job['status']}"]
     times = [(label, job.get(key)) for label, key in
              (("submitted", "created_at"), ("started", "started_at"), ("finished", "finished_at"))]
-    lines.append(" · ".join(f"{label} {_date(value)}" for label, value in times if value))
+    lines.append("\n" + " · ".join(f"{label} {_date(value)}" for label, value in times if value))
     if job.get("error"):
         lines.append(f"\n**Error:** {job['error']}")
     if job.get("failed_events"):

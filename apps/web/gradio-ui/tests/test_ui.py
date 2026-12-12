@@ -99,6 +99,7 @@ def test_job_views():
            "failed_events": [{"title": "x"}], "result": None}
     md = views.job_markdown(job)
     assert "failed" in md and "boom" in md and "1 event(s) left out" in md
+    assert md.splitlines()[1] == "" and md.splitlines()[2].startswith("submitted")  # own paragraph
     assert views.job_results_markdown(job) == ""
     ok = {**job, "status": "succeeded", "error": None, "failed_events": [], "result": {"events": [EVENT]}}
     assert "1 event(s) built" in views.job_markdown(ok)
