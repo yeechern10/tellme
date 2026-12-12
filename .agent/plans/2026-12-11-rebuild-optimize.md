@@ -221,6 +221,8 @@ Implement bounded concurrency against the Phase 3 execution model. Keep the API'
 
 ## Phase 8: Gradio UI (`apps/web/gradio-ui`)
 
+> Status 2026-12-12: done (decision log). All plan phases are complete.
+
 The repository already has a Gradio scaffold (`pyproject.toml`, `uv.lock`, `README.md`, an empty `src/gradio_ui/__init__.py`). Inspect and reuse it; this phase completes the scaffold rather than creating a second UI project. Keep the UI as a separate release milestone from backend reliability/performance work.
 
 - Its own uv project, which talks to the backend API only (no direct DB access).

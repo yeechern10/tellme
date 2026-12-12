@@ -16,7 +16,7 @@ How the system works (pipeline, agent pattern, prompts, DB) is in the root `CLAU
 | Article fetching | cloudscraper + trafilatura |
 | Testing / lint | pytest, pytest-mock, testcontainers (pgvector), ruff; GitHub Actions |
 | Scheduling | Apache Airflow 3.4.0 (LocalExecutor, own Postgres 16) |
-| UI | Gradio (`apps/web/gradio-ui`, its own uv project; scaffold only) |
+| UI | Gradio 6 (`apps/web/gradio-ui`, its own uv project; httpx client to the API, no DB access) |
 
 Default models: agents `deepseek` / `deepseek-flash`; judgers `ollama` / `gemma4:e4b`; chat agent `ollama` / `maternion/minicpm5:2b`. Code defaults: agent temperature 0.2, judger temperature 0, 3 attempts per call. The owner's `.env` overrides some of these: `AGENT_TEMPERATURE = 0.2`, `JUDGER_TEMPERATURE = 1.0`, `AGENT_MAX_RETRIES = 10`, `JUDGER_MAX_RETRIES = 30` (B0 and B1 ran with these).
 
@@ -34,6 +34,7 @@ Claude stops and asks before any change that would break one of these.
 
 - API: `uv run tellme` on `0.0.0.0:8000`, single worker, reload on. Container: `apps/back/docker/Dockerfile` (multi-stage; dependencies installed at build time, CPU-only torch, non-root user `tellme`, uvicorn without reload, healthcheck on `/health`, Hugging Face cache in the `tellme-hf-cache` volume). Compose: API waits for a healthy Postgres; `admin` service (profile `tools`) for `migrate` / `init-keywords`; optional schema-less API user via `APP_DB_USER` / `APP_DB_PASSWORD`.
 - Postgres: port 5432, database `tellme_db`; schema from `apps/back/sql/init.sql` on first container start, then `uv run migrate` applies `sql/migrations/` (tracked in `schema_migrations`). The API holds a connection pool of up to `DB_POOL_MAX_SIZE` (default 6 = `EVENT_CONCURRENCY` 4 + 2) connections, opened at startup (startup fails within 10 s if Postgres is unreachable). Compose reads `POSTGRES_ADMIN` / `POSTGRES_ADMIN_PASSWORD`.
+- UI: `uv run gradio-ui` in `apps/web/gradio-ui`, `127.0.0.1:7860`, API at `TELLME_API_URL` (default `http://localhost:8000`).
 - Airflow: `apps/dags`, UI on `127.0.0.1:8080`, secrets in the git-ignored `apps/dags/.env` (compose refuses to start without them). It calls the API at `TELLME_EVENTS_BUILD_URL` (default `http://host.docker.internal:8000/v1/events:build`) with a 900 s timeout and emails the result over SMTP (`TELLME_EMAIL_*`).
 - The embedding model and tokenizer load at API startup; the first start downloads them from Hugging Face. Embedding runs on CPU (no GPU on the dev machine).
 - The API refuses to start while a migration in `sql/migrations/` is pending. Jobs (`build_jobs` table): `JOB_WORKERS` 1, `JOB_RETENTION_DAYS` 30.
@@ -43,7 +44,7 @@ Claude stops and asks before any change that would break one of these.
 ## Testing layout
 
 - pytest in `apps/back/tests/`: `unit/` (no network/DB), `db/` and `pipeline/` (fresh pgvector DB per test via testcontainers; Docker required, otherwise skipped). Markers: `characterization`, `target`, `db`. Ruff on a narrow rule set (`E4,E7,E9,F,B`), configured in `apps/back/pyproject.toml`.
-- CI: `.github/workflows/backend-ci.yml` runs ruff and pytest on pushes/PRs that touch `apps/back`.
+- CI: `.github/workflows/backend-ci.yml` runs ruff and pytest on pushes/PRs that touch `apps/back`; `ui-ci.yml` does the same for `apps/web/gradio-ui` (its tests fake the API, no backend or Docker).
 - Hard-constraint guards in tests: prompt-file hash manifest (`tests/unit/prompt_hashes.json`), settings fallbacks, no DB UUIDs in any LLM message, judgers queued but not run before the pipeline returns.
 - `apps/back/tests/smoke_event_api.py` (`uv run test-event-api --num N`): smoke test that POSTs random leaf keywords from the DB to a running server and prints the result.
 - `apps/back/tests/*.ipynb`, `notebook/langfuse.ipynb`: manual exploration.

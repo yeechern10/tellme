@@ -17,9 +17,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 TellMe is a news-event digest system. It searches the web for news on a list of queries, clusters the articles into real-world "events" with a chain of LLM agents, stores everything in Postgres (pgvector + ltree), and returns summarized events tagged with IPTC media-topic keywords. An Airflow DAG calls the API daily and emails the result.
 
-The real code is under `apps/`. Root `main.py`, `docs/`, `infra/`, `packages/` are placeholders. `apps/web/gradio-ui` is an empty scaffold.
+The real code is under `apps/`. Root `main.py`, `docs/`, `infra/`, `packages/` are placeholders. 
 
 - `apps/back`: FastAPI backend, a uv project (Python >= 3.13, package name `tellme`, import root `app`)
+- `apps/web/gradio-ui`: Gradio UI, its own uv project (package `gradio_ui`); talks to the backend API only
 - `apps/dags`: standalone Airflow 3 stack (`build_events_daily.py` + its own docker-compose)
 - `scripts/generate_iptc_synonyms.py`: one-off generator for `apps/back/data/iptc_media_topics_with_synonyms.json`
 
@@ -41,6 +42,8 @@ uv run test-event-api --num 20            # smoke test: POSTs random leaf keywor
 docker compose up -d                      # pgvector Postgres (init.sql + optional API user on first start) + API container
 docker compose run --rm admin migrate     # migrations / init-keywords in the container, as the admin user
 ```
+
+UI, from `apps/web/gradio-ui`: `uv run gradio-ui` serves 127.0.0.1:7860 against `TELLME_API_URL` (default `http://localhost:8000`; port via `GRADIO_SERVER_PORT`). The Events tab browses stored events (date range, IPTC keyword with its subtree, minimum importance, detail view); the Build tab starts a job and polls it every 3 s. Its tests (`uv run pytest`) fake the API with an httpx `MockTransport`.
 
 Airflow, from `apps/dags`: `docker compose up -d` (needs `apps/dags/.env` with the Fernet, JWT and API secrets; see `.env.example`). The UI is at 127.0.0.1:8080. It reaches the API at `host.docker.internal:8000`.
 
@@ -82,7 +85,7 @@ Every build calls paid search and LLM APIs and writes to the DB. Don't repeat ru
 
 **Request flow:** `POST /v1/events:build` (`app/api/v1/events.py`, body `EventRequest`: `query_list`, `time_range` of pd/pw/pm/py, `language`) calls `app/core/pipeline.py:article_event_pipeline`. The call is synchronous and runs for a long time; the DAG allows a 900 s timeout. `build_events` is a plain `def`, so FastAPI runs it in its threadpool and other requests (`/health`) are served during a build. The embedding model (`BAAI/bge-m3`) and the tokenizer are loaded once in the FastAPI lifespan and passed in through `request.app.state`.
 
-**Job API** (`app/api/v1/jobs.py`, `app/core/jobs.py`): `POST /v1/jobs` takes the same `EventRequest`, stores a `build_jobs` row and returns `202 {job_id, status}` (or `200` with the active job when the same request is already queued or running). `GET /v1/jobs/{job_id}` returns `status` (queued/running/succeeded/failed), `error`, `failed_events` (events left out because a step failed) and `result` (an `EventResponse`). Jobs run `pipeline.build` on their own executor (`JOB_WORKERS`, default 1); a job is `succeeded` only once its result is stored, and its judgers are queued only after that, on a separate executor. At startup, jobs a previous process left queued or running are marked failed (not re-run) and finished jobs older than `JOB_RETENTION_DAYS` are deleted. `GET /v1/events?limit=&since=` lists stored events, newest first, in the `EventResponse` shape (for the UI). The Airflow DAG still uses `/v1/events:build`.
+**Job API** (`app/api/v1/jobs.py`, `app/core/jobs.py`): `POST /v1/jobs` takes the same `EventRequest`, stores a `build_jobs` row and returns `202 {job_id, status}` (or `200` with the active job when the same request is already queued or running). `GET /v1/jobs/{job_id}` returns `status` (queued/running/succeeded/failed), `error`, `failed_events` (events left out because a step failed) and `result` (an `EventResponse`). Jobs run `pipeline.build` on their own executor (`JOB_WORKERS`, default 1); a job is `succeeded` only once its result is stored, and its judgers are queued only after that, on a separate executor. At startup, jobs a previous process left queued or running are marked failed (not re-run) and finished jobs older than `JOB_RETENTION_DAYS` are deleted. Read endpoints for the UI: `GET /v1/events` (filters `since`, `until`, `keyword` = an IPTC `source_id` including the keywords below it, `min_importance`, `limit`, `offset`; newest first), `GET /v1/events/{id}` and `GET /v1/keywords` (the tree in depth-first order with event counts; `used=true` for keywords with events). Stored events carry their `id`; the `/v1/events:build` response shape is unchanged. The Airflow DAG still uses `/v1/events:build`.
 
 **Pipeline stages** (`article_event_pipeline`):
 1. `packages/collect_news.collect_article_pipeline`: search (queries in parallel), dedupe, store, fetch full text (cloudscraper + trafilatura; `FETCH_CONCURRENCY` pages at once, `FETCH_PER_HOST` per site, pages unfinished after `FETCH_TOTAL_TIMEOUT_SECONDS` count as failed; only timeouts, 429 and 5xx are retried), embed (`llm/embedding.embed_texts` batches texts by length, since a batch is padded to its longest text), and write back the articles.

@@ -162,3 +162,15 @@ Entry format:
 - **Decision:** default back to 4, `DB_POOL_MAX_SIZE` back to 6.
 - **Alternatives:** keep 8 (no measured gain: event stage 1.91 s per event against 1.96 s, inside noise; summed summary-call time doubled, so DeepSeek serves concurrent calls more slowly rather than faster).
 - **Consequences:** half the concurrent load on DeepSeek and on the Ollama judgers for the same latency. The per-event metrics stay in the harness.
+
+## 2026-12-12: Phase 8 Gradio UI and its read endpoints
+
+- **Context:** the plan's last phase: a UI to browse stored events and start builds, in the existing `apps/web/gradio-ui` scaffold, talking to the API only.
+- **Decision:**
+  - Backend: `GET /v1/events` gains `until`, `keyword`, `min_importance` and `offset`; new `GET /v1/events/{id}` and `GET /v1/keywords`. Keywords are identified by their IPTC `source_id` (the ltree path is built from database UUIDs and means nothing to a person). The keyword filter includes the keywords below the chosen one, and `/v1/keywords` counts events the same way, so a count equals what the filter returns.
+  - Stored events are returned as `StoredEventShow` = `EventShow` + `id`. The build response (`EventShow`, the DAG's contract) is unchanged; job results keep that shape too.
+  - Stored events list their articles oldest first (was: by UUID).
+  - UI: Gradio Blocks with an Events tab (filters, paged table, detail on row select) and a Build tab (job submit, `gr.Timer` polling every 3 s, stops when the job finishes). HTTP is in `client.py`, formatting in pure functions in `views.py`; tests fake the API with httpx `MockTransport`. The Build tab warns that a build is paid.
+  - Checked against the real database (1,313 events): each read endpoint answers in under 50 ms; list and detail render in the browser.
+- **Alternatives:** an `id` field on the build response (compatible for the DAG, but the hard constraint is cheaper to keep untouched); filtering by keyword UUID (meaningless in URLs and logs); the UI reading Postgres directly (the plan requires API-only).
+- **Consequences:** no authentication: the UI and API are meant for localhost. Anyone who can reach the UI can start paid builds.

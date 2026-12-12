@@ -196,16 +196,13 @@ def get_event_similar_keywords(
     return keyword_ids
 
 
-def list_recent_events(cursor: psycopg.Cursor, limit: int = 20, since: Optional[datetime] = None) -> list[Event]:
-    """Stored, summarized events, newest last-published first, with their articles and keywords."""
-    cursor.execute(f"""
-        SELECT id FROM {TABLE_NAMES['events']}
-        WHERE summary IS NOT NULL AND importance_score IS NOT NULL
-          AND published_at_range_start IS NOT NULL AND published_at_range_end IS NOT NULL
-          AND (%(since)s::timestamptz IS NULL OR published_at_range_end >= %(since)s::timestamptz)
-        ORDER BY published_at_range_end DESC, id
-        LIMIT %(limit)s""", {"since": since, "limit": limit})
-    ids = [row['id'] for row in cursor.fetchall()]
+# Events the API lists: summarized and dated (an event still being written has neither).
+_LISTABLE = """e.summary IS NOT NULL AND e.importance_score IS NOT NULL
+          AND e.published_at_range_start IS NOT NULL AND e.published_at_range_end IS NOT NULL"""
+
+
+def _events_with_details(cursor: psycopg.Cursor, ids: list[UUID]) -> list[Event]:
+    """The events in `ids` order, with their articles (no text) and keywords."""
     events: dict[UUID, Event] = {}
     load_events(cursor, ids, events)
     article_ids = list({a for e in events.values() for a in e.article_ids})
@@ -214,6 +211,67 @@ def list_recent_events(cursor: psycopg.Cursor, limit: int = 20, since: Optional[
     articles = {row['id']: Article(**row) for row in cursor.fetchall()}
     keywords: dict[UUID, Keyword] = {}
     for event in events.values():
-        event.articles = {i: articles[i] for i in sorted(event.article_ids, key=str) if i in articles}
+        ordered = sorted((articles[i] for i in event.article_ids if i in articles),
+                         key=lambda a: (a.published_at is None, a.published_at or datetime.min, a.link))
+        event.articles = {a.id: a for a in ordered}
         get_event_keywords(cursor, event, keywords)
     return [events[i] for i in ids]
+
+
+def list_recent_events(
+    cursor: psycopg.Cursor,
+    limit: int = 20,
+    since: Optional[datetime] = None,
+    until: Optional[datetime] = None,
+    keyword: Optional[str] = None,
+    min_importance: Optional[float] = None,
+    offset: int = 0,
+) -> list[Event]:
+    """Stored, summarized events, newest last-published first, with their articles and keywords.
+
+    `since` / `until` bound the event's last publication time. `keyword` is a keyword `source_id`: events tagged
+    with it or with any keyword below it in the tree. Articles are listed oldest first."""
+    cursor.execute(f"""
+        SELECT e.id FROM {TABLE_NAMES['events']} AS e
+        WHERE {_LISTABLE}
+          AND (%(since)s::timestamptz IS NULL OR e.published_at_range_end >= %(since)s::timestamptz)
+          AND (%(until)s::timestamptz IS NULL OR e.published_at_range_end <= %(until)s::timestamptz)
+          AND (%(min_importance)s::real IS NULL OR e.importance_score >= %(min_importance)s::real)
+          AND (%(keyword)s::text IS NULL OR EXISTS (
+                SELECT 1 FROM {TABLE_NAMES['event_keyword_relationships']} AS ekr
+                JOIN {TABLE_NAMES['keywords']} AS k ON k.id = ekr.keyword_id
+                WHERE ekr.event_id = e.id
+                  AND k.path <@ (SELECT path FROM {TABLE_NAMES['keywords']} WHERE source_id = %(keyword)s::text)))
+        ORDER BY e.published_at_range_end DESC, e.id
+        LIMIT %(limit)s OFFSET %(offset)s""",
+        {"since": since, "until": until, "min_importance": min_importance, "keyword": keyword,
+         "limit": limit, "offset": offset})
+    return _events_with_details(cursor, [row['id'] for row in cursor.fetchall()])
+
+
+def get_stored_event(cursor: psycopg.Cursor, event_id: UUID) -> Optional[Event]:
+    """One listable event with its articles and keywords, or None."""
+    cursor.execute(f"SELECT e.id FROM {TABLE_NAMES['events']} AS e WHERE e.id = %s AND {_LISTABLE}", (event_id,))
+    row = cursor.fetchone()
+    return _events_with_details(cursor, [row['id']])[0] if row else None
+
+
+def list_keyword_tree(cursor: psycopg.Cursor) -> list[dict]:
+    """Every keyword, root first then depth-first, with its parent's source_id, its path of labels and the
+    number of listable events tagged with it or with a keyword below it (the count the keyword filter returns)."""
+    cursor.execute(f"""
+        WITH counts AS (
+            SELECT k.id, count(DISTINCT ekr.event_id) AS event_count
+            FROM {TABLE_NAMES['event_keyword_relationships']} AS ekr
+            JOIN {TABLE_NAMES['events']} AS e ON e.id = ekr.event_id AND {_LISTABLE}
+            JOIN {TABLE_NAMES['keywords']} AS tagged ON tagged.id = ekr.keyword_id
+            JOIN {TABLE_NAMES['keywords']} AS k ON k.path @> tagged.path
+            GROUP BY k.id)
+        SELECT k.source_id, k.label, parent.source_id AS parent_source_id, nlevel(k.path) AS depth,
+               {_PATH_STR}, COALESCE(counts.event_count, 0) AS event_count
+        FROM {TABLE_NAMES['keywords']} AS k
+        LEFT JOIN {TABLE_NAMES['keywords']} AS parent ON parent.id = k.parent_id
+        LEFT JOIN counts ON counts.id = k.id
+        WHERE k.source_id IS NOT NULL
+        ORDER BY k.path""")
+    return cursor.fetchall()

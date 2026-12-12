@@ -1,15 +1,17 @@
 from datetime import datetime
 from typing import Optional
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, BackgroundTasks, Query, Request
+from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException, Query, Request
 from psycopg.rows import dict_row
 from langfuse import observe, get_client
 
 from ...core.config import Settings
-from ...schemas import EventRequest, EventResponse, build_event_response  # noqa: F401 (re-exported)
+from ...schemas import (EventRequest, EventResponse, StoredEventResponse, StoredEventShow,  # noqa: F401
+                        build_event_response, stored_event_show)  # EventResponse, build_event_response re-exported
 from ..deps import get_settings
 from ...core.pipeline import article_event_pipeline
-from ...db.retrieve import list_recent_events
+from ...db.retrieve import get_stored_event, list_recent_events
 from ...packages import get_logger
 
 router = APIRouter()
@@ -52,13 +54,27 @@ def build_events(
     
 
 
-@router.get("/events", response_model=EventResponse)
+@router.get("/events", response_model=StoredEventResponse)
 def list_events(
     request: Request,
     limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
     since: Optional[datetime] = Query(None, description="Only events last published at or after this time"),
-) -> EventResponse:
-    """Stored events, newest first, in the same shape as a build's response."""
+    until: Optional[datetime] = Query(None, description="Only events last published at or before this time"),
+    keyword: Optional[str] = Query(None, description="A keyword source_id (GET /v1/keywords); includes the keywords below it"),
+    min_importance: Optional[float] = Query(None, ge=0, le=1, description="Only events at least this important"),
+) -> StoredEventResponse:
+    """Stored events, newest first, in the build response's shape plus each event's id."""
     with request.app.state.db.connection() as conn:
-        events = list_recent_events(conn.cursor(row_factory=dict_row), limit=limit, since=since)
-    return build_event_response(events)
+        events = list_recent_events(conn.cursor(row_factory=dict_row), limit=limit, since=since, until=until,
+                                    keyword=keyword, min_importance=min_importance, offset=offset)
+    return StoredEventResponse(events=[stored_event_show(e) for e in events])
+
+
+@router.get("/events/{event_id}", response_model=StoredEventShow)
+def get_event(request: Request, event_id: UUID) -> StoredEventShow:
+    with request.app.state.db.connection() as conn:
+        event = get_stored_event(conn.cursor(row_factory=dict_row), event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="event not found")
+    return stored_event_show(event)
