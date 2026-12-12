@@ -13,7 +13,7 @@ from .db.connect_db import open_pool
 from .db.migrate import pending_migrations
 from .db.users import delete_expired_sessions
 from .chat.agent import chat_job_followup
-from .core.digest import digest_job_followup
+from .core.digest import digest_job_followup, recover_digest_runs
 from .core.jobs import JobRunner, JobStore
 from .core.mailer import mailer_from_settings
 from .core.pipeline import build
@@ -64,6 +64,8 @@ async def lifespan(app: FastAPI):
     store = JobStore(app.state.db)
     interrupted, deleted = store.recover(), store.cleanup(settings.JOB_RETENTION_DAYS)
     logger.info(f"Jobs: {interrupted} interrupted by the last shutdown marked failed; {deleted} old jobs deleted.")
+    if closed := recover_digest_runs(app.state.db):
+        logger.info(f"Digest: {closed} runs interrupted by the last shutdown marked failed.")
     with app.state.db.connection() as conn:
         expired = delete_expired_sessions(conn.cursor())
     logger.info(f"Sessions: {expired} expired or revoked deleted.")

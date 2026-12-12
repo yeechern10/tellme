@@ -187,12 +187,27 @@ def _finish_delivery(db, run_id: UUID, status: str, counts: dict, error: Optiona
                      (status, error, counts["users"], counts["emails"], counts["failed"], run_id))
 
 
+def recover_digest_runs(db) -> int:
+    """At startup: close runs a previous process left active (its jobs were just marked failed, and a delivery
+    in progress died with it; its claims expire and are retried by the next run). Returns how many."""
+    with db.connection() as conn:
+        cursor = conn.execute(f"""
+            UPDATE {TABLE_NAMES['digest_runs']}
+            SET delivery_status = CASE WHEN build_status = 'running' THEN 'skipped' ELSE 'failed' END,
+                build_status = CASE WHEN build_status = 'running' THEN 'failed' ELSE build_status END,
+                error = CASE WHEN build_status = 'running' THEN %(why)s ELSE error END,
+                delivery_error = CASE WHEN build_status = 'running' THEN delivery_error ELSE %(why)s END,
+                finished_at = now()
+            WHERE build_status = 'running' OR delivery_status IN ('pending', 'running')""",
+                              {"why": "interrupted: the API stopped before the digest finished"})
+        return cursor.rowcount
+
+
 def digest_job_followup(db, settings: Settings, mailer_factory: Callable[[], Optional[Mailer]],
                         logger: Logger) -> Callable[[dict], None]:
     """An on_finished callback: record a digest build's outcome, then deliver after a success."""
     def followup(job: dict) -> None:
-        if job.get("source") != "digest":
-            return
+        # Matched by job id, not source: a digest request can dedupe onto a job someone else submitted.
         with db.connection() as conn:
             row = conn.execute(f"SELECT id FROM {TABLE_NAMES['digest_runs']} WHERE job_id = %s AND build_status = "
                                "'running'", (job["id"],)).fetchone()

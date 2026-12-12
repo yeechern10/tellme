@@ -183,3 +183,29 @@ def test_digest_routes_need_the_token_setting(app_db):
     app.dependency_overrides[get_settings] = lambda: Settings(_env_file=None)
     with TestClient(app) as client:
         assert client.post("/v1/digests:run", headers={"Authorization": "Bearer x"}).status_code == 503
+
+
+def test_runs_left_active_by_a_restart_are_closed(app_db):
+    with app_db.connect() as conn:
+        building = conn.execute("INSERT INTO digest_runs DEFAULT VALUES RETURNING id").fetchone()[0]
+    assert digest.recover_digest_runs(DirectDatabase()) == 1
+    run = digest.get_run(DirectDatabase(), building)
+    assert (run["build_status"], run["delivery_status"]) == ("failed", "skipped") and "interrupted" in run["error"]
+    with app_db.connect() as conn:
+        conn.execute("INSERT INTO digest_runs (build_status, delivery_status) VALUES ('succeeded', 'running')")
+    digest.recover_digest_runs(DirectDatabase())
+    with app_db.connect() as conn:  # nothing is active any more, so a new run can start
+        assert conn.execute("SELECT count(*) FROM digest_runs WHERE build_status = 'running' "
+                            "OR delivery_status IN ('pending', 'running')").fetchone()[0] == 0
+
+
+def test_a_run_attached_to_a_non_digest_job_still_finishes(app_db, world):
+    user(app_db, "ana", "ana@x.com", follows_nvidia=True)
+    with app_db.connect() as conn:
+        job = conn.execute("INSERT INTO build_jobs (request, request_hash, status, source) VALUES ('{}', 'h', "
+                           "'succeeded', 'api') RETURNING id").fetchone()[0]
+        run = conn.execute("INSERT INTO digest_runs (job_id) VALUES (%s) RETURNING id", (job,)).fetchone()[0]
+    mailer = FakeMailer()
+    digest.digest_job_followup(DirectDatabase(), SETTINGS, lambda: mailer, LOG)(
+        {"id": job, "status": "succeeded", "source": "api"})
+    assert digest.run_status(digest.get_run(DirectDatabase(), run)) == "succeeded" and len(mailer.sent) == 1
