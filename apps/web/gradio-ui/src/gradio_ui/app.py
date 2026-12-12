@@ -1,4 +1,4 @@
-"""TellMe UI: accounts, subscriptions and a personal feed; browse stored events; start builds through the job API.
+"""TellMe UI: accounts, interests and a ranked Today page; browse stored events; start builds through the job API.
 
 The session (`{token, user}`) lives in the browser's local storage (`gr.BrowserState`, encrypted with the UI's
 secret) so a reload stays logged in. The token is a credential: it is never rendered or logged, it is dropped on
@@ -19,6 +19,9 @@ POLL_SECONDS = 3
 PAGE_SIZE = 25
 SESSION_ENDED = "Your session ended. Log in again on the Account tab."
 NEEDS_LOGIN = "Log in or sign up on the **Account** tab first."
+NEEDS_ONBOARDING = "Finish the first step on **My interests**: follow at least a few topics, then press **Done**."
+LEARNING_NOTE = ("While you are logged in, the topics you filter by and the events you open (and what you ask in "
+                 "chat) raise learned interests, which rank Today and the daily email. My interests lists them.")
 
 
 def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.Blocks:
@@ -48,6 +51,8 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                         signup_country = gr.Dropdown(label="Country (optional)", choices=[("Not set", "")],
                                                      value="", filterable=True)
                         signup_language = gr.Textbox(label="Language (optional)", value="en", max_lines=1)
+                        signup_email = gr.Textbox(label="Email (optional)", max_lines=1,
+                                                  info="Only for the daily email of your events")
                         signup_button = gr.Button("Sign up")
             with gr.Group(visible=False) as logged_in_box:
                 account_md = gr.Markdown()
@@ -57,6 +62,8 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                     profile_country = gr.Dropdown(label="Country", choices=[("Not set", "")], value="",
                                                   filterable=True)
                     profile_language = gr.Textbox(label="Language", max_lines=1)
+                    profile_email = gr.Textbox(label="Email for the daily digest", max_lines=1,
+                                               info="Leave empty for no email")
                     profile_save = gr.Button("Save profile")
                 with gr.Accordion("Change password", open=False):
                     current_password = gr.Textbox(label="Current password", type="password", max_lines=1)
@@ -68,25 +75,28 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                     delete_confirm = gr.Checkbox(label="Delete my account, subscriptions and sessions for good")
                     delete_button = gr.Button("Delete account", variant="stop")
 
-        # ------------------------------------------------------------------ My feed
-        with gr.Tab("My feed"):
-            feed_note = gr.Markdown(NEEDS_LOGIN, visible=False)
-            with gr.Group(visible=False) as feed_box:
-                gr.Markdown("Stored events matching what you follow, newest first. Select a row for details.")
-                feed_ids = gr.State([])
-                feed_offset = gr.State(0)
-                with gr.Row():
-                    feed_refresh = gr.Button("Refresh", variant="primary", size="sm")
-                    feed_newer = gr.Button("◀ Newer", size="sm")
-                    feed_older = gr.Button("Older ▶", size="sm")
-                feed_status = gr.Markdown()
-                feed_table = gr.Dataframe(headers=views.FEED_COLUMNS, interactive=False, wrap=True,
-                                          column_widths=["12%", "7%", "38%", "7%", "16%", "20%"])
-                feed_detail = gr.Markdown()
+        # ------------------------------------------------------------------ Today
+        with gr.Tab("Today"):
+            today_note = gr.Markdown(NEEDS_LOGIN, visible=False)
+            with gr.Group(visible=False) as today_box:
+                gr.Markdown("Events of the last 24 hours that match what you follow (pinned) and what you read "
+                            "and ask about (learned), best first. Select a row for details.")
+                today_ids = gr.State([])
+                today_refresh = gr.Button("Refresh", variant="primary", size="sm")
+                today_status = gr.Markdown()
+                today_table = gr.Dataframe(headers=views.TODAY_COLUMNS, interactive=False, wrap=True,
+                                           column_widths=["40%", "14%", "9%", "7%", "30%"])
+                today_detail = gr.Markdown()
 
-        # ------------------------------------------------------------------ My subscriptions
-        with gr.Tab("My subscriptions"):
+        # ------------------------------------------------------------------ My interests
+        with gr.Tab("My interests"):
             subs_note = gr.Markdown(NEEDS_LOGIN, visible=False)
+            with gr.Group(visible=False) as onboarding_box:
+                gr.Markdown("### Welcome\nFollow at least three keywords, places or companies below (or import "
+                            "them from your own AI at the bottom), then press **Done**. Today, Build and the "
+                            "daily email use them.")
+                onboarding_done = gr.Button("Done", variant="primary")
+                onboarding_msg = gr.Markdown()
             with gr.Group(visible=False) as subs_box:
                 subs_md = gr.Markdown()
                 with gr.Row():
@@ -107,10 +117,22 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                     follow_company_button = gr.Button("Follow", size="sm", scale=1)
                     unfollow_company = gr.Dropdown(label="Unfollow a company", choices=[], scale=3)
                     unfollow_company_button = gr.Button("Unfollow", size="sm", scale=1)
+                with gr.Row():
+                    forget_pick = gr.Dropdown(label="Forget a learned interest", choices=[], scale=3,
+                                              info="Learned interests also fade by half every month")
+                    forget_button = gr.Button("Forget", size="sm", scale=1)
+                with gr.Accordion("Import interests from your own AI assistant", open=False):
+                    gr.Markdown("Copy this prompt into the AI chat you use every day. Paste its answer (it starts "
+                                "with `TELLME-INTERESTS v1`) below; every item that matches is followed.")
+                    export_code = gr.Code(label="Prompt for your AI", language=None, interactive=False)
+                    import_text = gr.Textbox(label="Your AI's answer", lines=8,
+                                             placeholder="TELLME-INTERESTS v1\ncompanies: ...")
+                    import_button = gr.Button("Import")
+                    import_report = gr.Markdown()
 
         # ------------------------------------------------------------------ Build
         with gr.Tab("Build"):
-            build_note = gr.Markdown(NEEDS_LOGIN + " Builds are paid, so they need an account.", visible=False)
+            build_note = gr.Markdown(NEEDS_LOGIN, visible=False)
             with gr.Group(visible=False) as build_box:
                 gr.Markdown("Starts a build through `POST /v1/jobs`. **Each build calls paid search and LLM APIs "
                             "and writes to the database**; keep the query list short.")
@@ -133,6 +155,7 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                         "Filter by date, IPTC keyword (includes the keywords below it), importance, location "
                         "and company, then select a row for its summary, keywords, places, companies and "
                         "article links.")
+            gr.Markdown(LEARNING_NOTE)
             event_ids = gr.State([])
             offset = gr.State(0)
             with gr.Row():
@@ -156,16 +179,21 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
             detail = gr.Markdown("Select an event to see its summary, keywords and articles.")
 
         # ================================================================== session plumbing
-        view_components = [checking, logged_out_box, logged_in_box, feed_note, feed_box, subs_note, subs_box,
-                           build_note, build_box, account_md]
+        view_components = [checking, logged_out_box, logged_in_box, today_note, today_box, subs_note, subs_box,
+                           onboarding_box, build_note, build_box, account_md]
         session_outputs = [session, stored, *view_components]
 
         def view(sess: Optional[dict]) -> list:
+            """Logged out: notes only. Not onboarded: only the interests step. Otherwise everything."""
             on = sess is not None
+            ready = on and not views.needs_onboarding(sess["user"])
+            note = NEEDS_ONBOARDING if on else NEEDS_LOGIN
             return [gr.update(visible=False), gr.update(visible=not on), gr.update(visible=on),
-                    gr.update(visible=not on), gr.update(visible=on), gr.update(visible=not on),
-                    gr.update(visible=on), gr.update(visible=not on), gr.update(visible=on),
-                    views.account_markdown(sess["user"]) if on else ""]
+                    gr.update(visible=not ready, value=note), gr.update(visible=ready),
+                    gr.update(visible=not on), gr.update(visible=on), gr.update(visible=on and not ready),
+                    gr.update(visible=not ready, value=note + (" Builds are paid, so they need an account."
+                                                               if not on else "")),
+                    gr.update(visible=ready), views.account_markdown(sess["user"]) if on else ""]
 
         def signed(sess: Optional[dict]) -> list:
             """Values for session_outputs: the session in memory and in the browser, and what is visible."""
@@ -215,11 +243,12 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                 return f"⚠️ {exc}", "", *unchanged
             return "", "", *signed({"token": opened["token"], "user": opened["user"]})
 
-        def do_signup(username, password, confirm, country, user_language):
+        def do_signup(username, password, confirm, country, user_language, email):
             if password != confirm:
                 return "⚠️ The passwords do not match.", *unchanged
             try:
-                opened = client.signup(username.strip(), password, country or None, user_language.strip() or None)
+                opened = client.signup(username.strip(), password, country or None, user_language.strip() or None,
+                                       email=email.strip() or None)
             except ApiError as exc:
                 return f"⚠️ {exc}", *unchanged
             return f"Welcome, **{opened['user']['username']}**.", *signed({"token": opened["token"],
@@ -235,17 +264,19 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
 
         def fill_profile(sess):
             if not sess:
-                return gr.update(), gr.update(), gr.update()
+                return gr.update(), gr.update(), gr.update(), gr.update()
             user = sess["user"]
-            return user["username"], user.get("country_code") or "", user.get("user_language") or ""
+            return (user["username"], user.get("country_code") or "", user.get("user_language") or "",
+                    user.get("email") or "")
 
-        def save_profile(sess, username, country, user_language):
+        def save_profile(sess, username, country, user_language, email):
             if not sess:
                 return gr.update(), *signed(None)
             try:
                 user = client.update_user(sess["token"], sess["user"]["id"], username=username.strip(),
                                           country_code=country or None,
-                                          user_language=user_language.strip() or None)
+                                          user_language=user_language.strip() or None,
+                                          email=email.strip())  # "" clears it
             except AuthError:
                 gr.Warning(SESSION_ENDED)
                 return "", *signed(None)
@@ -273,13 +304,45 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                 return f"⚠️ {exc}", *unchanged
             return "Your account was deleted.", *signed(None)
 
-        # ------------------------------------------------------------------ subscriptions handlers
+        # ------------------------------------------------------------------ interests handlers
         def refresh_subscriptions(sess):
-            choices = views.subscription_choices(subs := client.get_subscriptions(sess["token"], sess["user"]["id"]))
-            return (views.subscriptions_markdown(subs),
+            interests = client.get_interests(sess["token"], sess["user"]["id"])
+            choices = views.subscription_choices(interests["pinned"])
+            return (views.interests_markdown(interests),
                     gr.Dropdown(choices=choices["keywords"], value=None),
                     gr.Dropdown(choices=choices["locations"], value=None),
-                    gr.Dropdown(choices=choices["companies"], value=None))
+                    gr.Dropdown(choices=choices["companies"], value=None),
+                    gr.Dropdown(choices=views.learned_choices(interests), value=None))
+
+        def forget(sess, value):
+            if value:
+                topic_type, key = value.split("/", 1)
+                client.forget_interest(sess["token"], sess["user"]["id"], topic_type, key)
+            return refresh_subscriptions(sess)
+
+        def do_import(sess, text):
+            if not text.strip():
+                return "Paste your AI's answer first.", *refresh_subscriptions(sess)
+            items = client.import_interests(sess["token"], sess["user"]["id"], text)
+            return views.import_report_markdown(items), *refresh_subscriptions(sess)
+
+        def finish_onboarding(sess):
+            if not sess:
+                return gr.update(), *signed(None)
+            try:
+                user = client.complete_onboarding(sess["token"], sess["user"]["id"])
+            except AuthError:
+                gr.Warning(SESSION_ENDED)
+                return "", *signed(None)
+            except ApiError as exc:  # 422: too few follows; the API says how many
+                return f"⚠️ {exc}", *unchanged
+            return "", *signed({"token": sess["token"], "user": user})
+
+        def load_export_prompt():
+            try:
+                return client.export_prompt()
+            except ApiError as exc:
+                return f"(could not load the prompt: {exc})"
 
         def change(action):
             def run(sess, value):
@@ -288,30 +351,19 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                 return refresh_subscriptions(sess)
             return run
 
-        subs_outputs = [subs_md, unfollow_keyword, unfollow_location, unfollow_company]
+        subs_outputs = [subs_md, unfollow_keyword, unfollow_location, unfollow_company, forget_pick]
 
-        # ------------------------------------------------------------------ feed handlers
-        def load_feed(sess, page_offset):
-            page_offset = max(0, page_offset)
-            events = client.get_feed(sess["token"], sess["user"]["id"], limit=PAGE_SIZE, offset=page_offset)
-            if events:
-                shown = f"Events {page_offset + 1}–{page_offset + len(events)}"
-            elif page_offset:
-                shown = "No more events. Use ◀ Newer to go back."
-            else:
-                shown = "Your feed is empty: follow keywords, places or companies on **My subscriptions**."
-            return views.feed_rows(events), [e["id"] for e in events], page_offset, shown
+        # ------------------------------------------------------------------ today handlers
+        def load_today(sess):
+            if views.needs_onboarding(sess["user"]):
+                return [], [], ""
+            events = client.get_today(sess["token"], sess["user"]["id"])
+            shown = (f"{len(events)} events" if events else
+                     "Nothing new in the last 24 hours for your interests. The daily build adds events each "
+                     "morning; the Events tab has everything stored.")
+            return views.today_rows(events), [e["id"] for e in events], shown
 
-        feed_outputs = [feed_table, feed_ids, feed_offset, feed_status]
-
-        def show_feed_event(ids, evt: gr.SelectData):
-            row = evt.index[0] if isinstance(evt.index, (list, tuple)) else evt.index
-            if row is None or row >= len(ids):
-                return gr.Markdown()
-            try:
-                return views.event_markdown(client.get_event(ids[row]))
-            except ApiError as exc:
-                return f"⚠️ {exc}"
+        today_outputs = [today_table, today_ids, today_status]
 
         # ------------------------------------------------------------------ build handlers
         def started(created):
@@ -368,7 +420,10 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                     gr.Dropdown(choices=views.follow_location_choices(locations)),
                     gr.Dropdown(choices=countries), gr.Dropdown(choices=countries))
 
-        def load_events(since_value, until_value, keyword_value, importance_value, location_value,
+        def token_of(sess) -> Optional[str]:
+            return sess["token"] if sess else None
+
+        def load_events(sess, since_value, until_value, keyword_value, importance_value, location_value,
                         company_value, page_offset):
             page_offset = max(0, page_offset)
             try:
@@ -377,38 +432,45 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                     since=views.date_bound(since_value, end_of_day=False),
                     until=views.date_bound(until_value, end_of_day=True),
                     keyword=keyword_value or None, min_importance=importance_value or None,
-                    location=location_value or None, company=company_value or None)
+                    location=location_value or None, company=company_value or None, token=token_of(sess))
+            except AuthError:  # an expired token: browse without one
+                return load_events(None, since_value, until_value, keyword_value, importance_value,
+                                   location_value, company_value, page_offset)
             except (ApiError, ValueError) as exc:
                 return [], [], page_offset, f"⚠️ {exc}"
             shown = (f"Events {page_offset + 1}–{page_offset + len(events)}" if events
                      else "No events match these filters.")
             return views.event_rows(events), [e["id"] for e in events], page_offset, shown
 
-        def show_event(ids, evt: gr.SelectData):
+        def show_event(sess, ids, evt: gr.SelectData):
             row = evt.index[0] if isinstance(evt.index, (list, tuple)) else evt.index
             if row is None or row >= len(ids):
                 return gr.Markdown()
             try:
-                return views.event_markdown(client.get_event(ids[row]))
+                try:
+                    return views.event_markdown(client.get_event(ids[row], token=token_of(sess)))
+                except AuthError:
+                    return views.event_markdown(client.get_event(ids[row]))
             except ApiError as exc:
                 return f"⚠️ {exc}"
 
         # ================================================================== wiring
         def after_login(event):
-            """Once a session is set: fill the profile form, subscriptions and feed."""
-            (event.then(fill_profile, session, [profile_name, profile_country, profile_language])
-                  .then(guarded(refresh_subscriptions, 4), session, subs_outputs + session_outputs)
-                  .then(guarded(lambda s: load_feed(s, 0), 4), session, feed_outputs + session_outputs))
+            """Once a session is set: fill the profile form, interests and Today."""
+            (event.then(fill_profile, session, [profile_name, profile_country, profile_language, profile_email])
+                  .then(guarded(refresh_subscriptions, 5), session, subs_outputs + session_outputs)
+                  .then(guarded(load_today, 3), session, today_outputs + session_outputs))
 
         after_login(demo.load(restore, stored, session_outputs))
         demo.load(load_pickers, None, [follow_keyword, follow_location, signup_country, profile_country])
+        demo.load(load_export_prompt, None, export_code)
 
         after_login(login_button.click(do_login, [login_name, login_password],
                                        [account_msg, login_password, *session_outputs]))
         after_login(signup_button.click(do_signup, [signup_name, signup_password, signup_confirm, signup_country,
-                                                    signup_language], [account_msg, *session_outputs]))
-        logout_button.click(do_logout, session, [account_msg, feed_table, feed_ids, subs_md, *session_outputs])
-        profile_save.click(save_profile, [session, profile_name, profile_country, profile_language],
+                                                    signup_language, signup_email], [account_msg, *session_outputs]))
+        logout_button.click(do_logout, session, [account_msg, today_table, today_ids, subs_md, *session_outputs])
+        profile_save.click(save_profile, [session, profile_name, profile_country, profile_language, profile_email],
                            [account_msg, *session_outputs])
         password_button.click(guarded(change_password, 1), [session, current_password, new_password, new_confirm],
                               [account_msg, *session_outputs]) \
@@ -422,14 +484,14 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                 (unfollow_location_button, unfollow_location, client.unsubscribe_location),
                 (follow_company_button, follow_company, client.subscribe_company),
                 (unfollow_company_button, unfollow_company, client.unsubscribe_company)):
-            button.click(guarded(change(action), 4), [session, picker], subs_outputs + session_outputs)
+            button.click(guarded(change(action), 5), [session, picker], subs_outputs + session_outputs)
+        forget_button.click(guarded(forget, 5), [session, forget_pick], subs_outputs + session_outputs)
+        import_button.click(guarded(do_import, 6), [session, import_text],
+                            [import_report, *subs_outputs, *session_outputs])
+        after_login(onboarding_done.click(finish_onboarding, session, [onboarding_msg, *session_outputs]))
 
-        feed_refresh.click(guarded(lambda s: load_feed(s, 0), 4), session, feed_outputs + session_outputs)
-        feed_older.click(guarded(lambda s, o: load_feed(s, o + PAGE_SIZE), 4), [session, feed_offset],
-                         feed_outputs + session_outputs)
-        feed_newer.click(guarded(lambda s, o: load_feed(s, o - PAGE_SIZE), 4), [session, feed_offset],
-                         feed_outputs + session_outputs)
-        feed_table.select(show_feed_event, feed_ids, feed_detail)
+        today_refresh.click(guarded(load_today, 3), session, today_outputs + session_outputs)
+        today_table.select(show_event, [session, today_ids], today_detail)
 
         submit.click(guarded(start, 4), [session, queries, time_range, language], build_outputs + session_outputs)
         submit_subscriptions.click(guarded(start_subscriptions, 4), [session, time_range, language],
@@ -439,12 +501,13 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
         filters = [since, until, keyword, importance, location, company]
         outputs = [table, event_ids, offset, status]
         dropdowns = [keyword, location, company]
-        search.click(lambda *a: load_events(*a, 0), filters, outputs)
-        older.click(lambda *a: load_events(*a[:-1], a[-1] + PAGE_SIZE), filters + [offset], outputs)
-        newer.click(lambda *a: load_events(*a[:-1], a[-1] - PAGE_SIZE), filters + [offset], outputs)
+        search.click(lambda *a: load_events(*a, 0), [session, *filters], outputs)
+        older.click(lambda *a: load_events(*a[:-1], a[-1] + PAGE_SIZE), [session, *filters, offset], outputs)
+        newer.click(lambda *a: load_events(*a[:-1], a[-1] - PAGE_SIZE), [session, *filters, offset], outputs)
         refresh_keywords.click(load_filters, None, dropdowns)
-        table.select(show_event, event_ids, detail)
-        demo.load(load_filters, None, dropdowns).then(lambda *a: load_events(*a, 0), filters, outputs)
+        table.select(show_event, [session, event_ids], detail)
+        # The first page loads without a token, so opening the UI records no filter signal.
+        demo.load(load_filters, None, dropdowns).then(lambda *a: load_events(None, *a, 0), filters, outputs)
 
     return demo
 

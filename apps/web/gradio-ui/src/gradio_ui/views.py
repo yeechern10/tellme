@@ -157,3 +157,45 @@ def subscriptions_markdown(subs: dict) -> str:
 def account_markdown(user: dict) -> str:
     details = " · ".join(x for x in (user.get("country_code"), user.get("user_language")) if x)
     return f"Logged in as **{user['username']}**" + (f" ({details})" if details else "")
+
+
+TODAY_COLUMNS = ["Title", "Last published (UTC)", "Importance", "Rank", "Why"]
+IMPORT_STATUS = (("added", "Added"), ("already", "Already followed"), ("not_matched", "Not matched"))
+
+
+def needs_onboarding(user: dict) -> bool:
+    return not user.get("onboarded_at")
+
+
+def today_rows(events: list[dict]) -> list[list]:
+    rows = []
+    for event in events:
+        importance = event.get("importance_score")
+        why = ", ".join(f"{m['label']} ({m['how']})" for m in event.get("matched_by", []))
+        rows.append([event["title"], _date(event["published_at_range"][1], zone=False),
+                     f"{importance:.2f}" if importance is not None else "", f"{event['rank']:.2f}", why])
+    return rows
+
+
+def import_report_markdown(items: list[dict]) -> str:
+    if not items:
+        return "The block had no companies, locations or topics."
+    lines = []
+    for status, title in IMPORT_STATUS:
+        shown = [f"{i['text']} ({i['type']})" for i in items if i["status"] == status]
+        if shown:
+            lines.append(f"**{title} {len(shown)}:** " + ", ".join(shown))
+    return "\n\n".join(lines)
+
+
+def learned_choices(interests: dict) -> list[tuple[str, str]]:
+    """What can be forgotten, as `type/key` values."""
+    return [(f"{i['label']} ({i['type']})", f"{i['type']}/{i['key']}") for i in interests["learned"]]
+
+
+def interests_markdown(interests: dict) -> str:
+    learned = interests["learned"]
+    shown = (", ".join(f"{i['label']} ({i['score']:.1f})" for i in learned) if learned
+             else "nothing learned yet: the Events tab, opened events and chat teach it, silently")
+    return (f"### Followed\n\n{subscriptions_markdown(interests['pinned'])}\n\n"
+            f"### Learned from what you read and ask\n\n{shown}")

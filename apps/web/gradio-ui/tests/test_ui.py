@@ -171,6 +171,14 @@ def auth_api():
             return httpx.Response(200, json=SUBS)
         if path == "/v1/users/u1/feed":
             return httpx.Response(200, json={"events": [FEED_EVENT]})
+        if path == "/v1/users/u1/today":
+            return httpx.Response(200, json={"events": [TODAY_EVENT]})
+        if path == "/v1/users/u1/interests" and method == "GET":
+            return httpx.Response(200, json=INTERESTS)
+        if path == "/v1/users/u1/interests:import":
+            return httpx.Response(200, json={"items": []})
+        if path == "/v1/users/u1/onboarding:complete":
+            return httpx.Response(200, json={**USER, "onboarded_at": "2026-12-12T00:00:00Z"})
         if path == "/v1/users/u1/password":
             return httpx.Response(403, json={"detail": "current password is wrong"})
         if path == "/v1/users/u1/companies" and method == "PUT":
@@ -179,6 +187,10 @@ def auth_api():
             return httpx.Response(200, json={**USER, **json.loads(request.content)})
         if path.startswith("/v1/users/u1"):
             return httpx.Response(204)
+        if path == "/v1/events":
+            return httpx.Response(200, json={"events": []})
+        if path.startswith("/v1/events/"):
+            return httpx.Response(200, json=STORED)
         if path in ("/v1/jobs", "/v1/jobs:subscriptions"):
             return httpx.Response(202, json={"job_id": "j2", "status": "queued"})
         return httpx.Response(500, text="boom")
@@ -247,3 +259,50 @@ def test_account_and_feed_views():
 
 def test_build_ui_with_secret(auth_api):
     assert isinstance(build_ui(auth_api[0], session_secret="s"), gr.Blocks)
+
+
+TODAY_EVENT = {**STORED, "title": "B", "importance_score": 0.9, "rank": 0.98,
+               "matched_by": [{"type": "location", "label": "Texas", "how": "learned"}]}
+INTERESTS = {"pinned": SUBS, "learned": [{"type": "location", "key": "US-TX", "label": "Texas", "score": 2.345}]}
+
+
+def test_events_send_the_token_only_when_given(auth_api):
+    client, calls = auth_api
+    client.list_events(limit=1)
+    assert "authorization" not in calls[-1].headers
+    client.list_events(limit=1, token="t1")
+    assert calls[-1].headers["authorization"] == "Bearer t1"
+    client.get_event("e1", token="t1")
+    assert calls[-1].headers["authorization"] == "Bearer t1"
+
+
+def test_interest_and_today_calls(auth_api):
+    client, calls = auth_api
+    client.get_today("t1", "u1", since="2026-12-11T00:00:00Z")
+    assert calls[-1].url.path == "/v1/users/u1/today" and calls[-1].url.params["since"] == "2026-12-11T00:00:00Z"
+    client.complete_onboarding("t1", "u1")
+    assert calls[-1].method == "POST" and calls[-1].url.path == "/v1/users/u1/onboarding:complete"
+    client.forget_interest("t1", "u1", "location", "US-TX")
+    assert calls[-1].method == "DELETE" and calls[-1].url.path == "/v1/users/u1/interests/location/US-TX"
+    client.import_interests("t1", "u1", "TELLME-INTERESTS v1")
+    assert json.loads(calls[-1].content) == {"text": "TELLME-INTERESTS v1"}
+    with pytest.raises(ApiError):  # the fake answers 409; the body is what matters
+        client.signup("bob", "password-123", email="bob@x.com")
+    assert json.loads(calls[-1].content)["email"] == "bob@x.com"
+
+
+def test_today_and_interest_views():
+    [row] = views.today_rows([TODAY_EVENT])
+    assert row[0] == "B" and row[2:] == ["0.90", "0.98", "Texas (learned)"] and len(row) == len(views.TODAY_COLUMNS)
+    report = views.import_report_markdown([{"type": "company", "text": "Nvidia", "status": "added"},
+                                           {"type": "topic", "text": "zzz", "status": "not_matched"}])
+    assert "Added 1" in report and "zzz" in report and "Not matched" in report
+    md = views.interests_markdown(INTERESTS)
+    assert "Nvidia" in md and "Texas (2.3)" in md
+    assert "nothing learned yet" in views.interests_markdown({"pinned": SUBS, "learned": []})
+
+
+def test_build_ui_with_a_new_user(auth_api):
+    assert isinstance(build_ui(auth_api[0], session_secret="s"), gr.Blocks)
+    assert views.needs_onboarding({**USER, "onboarded_at": None})
+    assert not views.needs_onboarding({**USER, "onboarded_at": "2026-12-12T00:00:00Z"})

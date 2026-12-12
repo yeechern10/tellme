@@ -41,13 +41,15 @@ class TellMeClient:
     def list_events(self, limit: int = 20, offset: int = 0, since: Optional[str] = None,
                     until: Optional[str] = None, keyword: Optional[str] = None,
                     min_importance: Optional[float] = None, location: Optional[str] = None,
-                    company: Optional[str] = None) -> list[dict]:
+                    company: Optional[str] = None, token: Optional[str] = None) -> list[dict]:
+        """With a token, the API also learns from the filters (silently); without one nothing is recorded."""
         params = {"limit": limit, "offset": offset, "since": since, "until": until, "keyword": keyword,
                   "min_importance": min_importance, "location": location, "company": company}
-        return self._request("GET", "/v1/events", params={k: v for k, v in params.items() if v is not None})["events"]
+        return self._request("GET", "/v1/events", token=token,
+                             params={k: v for k, v in params.items() if v is not None})["events"]
 
-    def get_event(self, event_id: str) -> dict:
-        return self._request("GET", f"/v1/events/{event_id}")
+    def get_event(self, event_id: str, token: Optional[str] = None) -> dict:
+        return self._request("GET", f"/v1/events/{event_id}", token=token)
 
     def list_keywords(self, used: bool = True) -> list[dict]:
         return self._request("GET", "/v1/keywords", params={"used": used})
@@ -72,10 +74,10 @@ class TellMeClient:
     # ---------- accounts ----------
 
     def signup(self, username: str, password: str, country_code: Optional[str] = None,
-               user_language: Optional[str] = None) -> dict:
+               user_language: Optional[str] = None, email: Optional[str] = None) -> dict:
         """{token, expires_at, user}"""
         body = {"username": username, "password": password, "country_code": country_code or None,
-                "user_language": user_language or None}
+                "user_language": user_language or None, "email": email or None}
         return self._request("POST", "/v1/auth/signup", json=body)
 
     def login(self, username: str, password: str) -> dict:
@@ -121,6 +123,28 @@ class TellMeClient:
     def get_feed(self, token: str, user_id: str, limit: int = 20, offset: int = 0) -> list[dict]:
         return self._request("GET", f"/v1/users/{user_id}/feed", token=token,
                              params={"limit": limit, "offset": offset})["events"]
+
+    def complete_onboarding(self, token: str, user_id: str) -> dict:
+        """The user, now onboarded; 422 (ApiError) while they follow too few topics."""
+        return self._request("POST", f"/v1/users/{user_id}/onboarding:complete", token=token)
+
+    def get_today(self, token: str, user_id: str, since: Optional[str] = None) -> list[dict]:
+        params = {"since": since} if since else {}
+        return self._request("GET", f"/v1/users/{user_id}/today", token=token, params=params)["events"]
+
+    def get_interests(self, token: str, user_id: str) -> dict:
+        """{pinned: subscriptions, learned: [{type, key, label, score}]}"""
+        return self._request("GET", f"/v1/users/{user_id}/interests", token=token)
+
+    def forget_interest(self, token: str, user_id: str, topic_type: str, topic_key: str) -> None:
+        self._request("DELETE", f"/v1/users/{user_id}/interests/{topic_type}/{topic_key}", token=token)
+
+    def export_prompt(self) -> str:
+        return self._request("GET", "/v1/interests:export-prompt")["prompt"]
+
+    def import_interests(self, token: str, user_id: str, text: str) -> list[dict]:
+        """[{type, text, status: added | already | not_matched}]; 422 without the TELLME-INTERESTS v1 header."""
+        return self._request("POST", f"/v1/users/{user_id}/interests:import", token=token, json={"text": text})["items"]
 
     def get_job(self, job_id: str) -> dict:
         return self._request("GET", f"/v1/jobs/{job_id}")
