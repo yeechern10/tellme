@@ -60,16 +60,16 @@ First-run order: `docker compose up -d` (Postgres) → `uv run migrate` (the API
 The smallest end-to-end check against a running server is `uv run test-event-api --num 1`, or one request by hand:
 
 ```sh
-curl -X POST http://localhost:8000/v1/events:build -H "Content-Type: application/json" \
+curl -X POST http://127.0.0.1:8000/v1/events:build -H "Content-Type: application/json" \
   -d '{"query_list": ["central bank interest rates"], "time_range": "pd", "language": "en"}'
 ```
 
 The same build as a job (returns a `job_id` at once; poll until `status` is `succeeded` or `failed`):
 
 ```sh
-curl -X POST http://localhost:8000/v1/jobs -H "Content-Type: application/json" \
+curl -X POST http://127.0.0.1:8000/v1/jobs -H "Content-Type: application/json" \
   -d '{"query_list": ["central bank interest rates"], "time_range": "pd", "language": "en"}'
-curl http://localhost:8000/v1/jobs/<job_id>
+curl http://127.0.0.1:8000/v1/jobs/<job_id>
 ```
 
 Every build calls paid search and LLM APIs and writes to the DB. Don't repeat runs casually; keep `query_list` short and `time_range` at `pd` when testing.

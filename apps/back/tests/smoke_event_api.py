@@ -11,7 +11,7 @@ def main():
     argument_parser.add_argument("--num", type=int, default=20, help="Number of keywords to test (default: 20)")
     argument_parser.add_argument("--job", action="store_true",
                                  help="Use the job API (POST /v1/jobs, then poll GET /v1/jobs/{id}) instead of /v1/events:build")
-    argument_parser.add_argument("--base-url", default="http://localhost:8000")
+    argument_parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     args = argument_parser.parse_args()
 
     keywords_dict = retrieve_leaves_keywords_from_db()
