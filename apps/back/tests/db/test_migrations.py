@@ -1,3 +1,4 @@
+import psycopg
 import pytest
 
 from app.db.migrate import apply_migrations, migration_files, pending_migrations
@@ -11,6 +12,8 @@ EXPECTED_TABLES = {
     "schema_migrations", "build_jobs",
     # 004
     "locations", "companies", "event_locations", "event_companies", "user_locations", "user_companies",
+    # 006
+    "user_topic_interest", "chat_conversations", "chat_messages", "chat_refs", "digest_runs", "event_deliveries",
 }
 
 
@@ -45,3 +48,18 @@ def test_failed_migration_rolls_back_and_is_not_recorded(pg_server, tmp_path):
         assert "mig_ok" in _tables(conn)
         assert "mig_bad" not in _tables(conn)
         assert [p.name for p in pending_migrations(conn, tmp_path)] == ["002_bad.sql"]
+
+
+def test_006_columns(fresh_db):
+    with fresh_db.connect() as conn:
+        cols = {(t, c) for t, c in conn.execute(
+            "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'")}
+    assert {("users", "email"), ("users", "onboarded_at"), ("build_jobs", "source"),
+            ("build_jobs", "conversation_id")} <= cols
+
+
+def test_email_unique_case_insensitive(fresh_db):
+    with fresh_db.connect() as conn:
+        conn.execute("INSERT INTO users (username, email) VALUES ('a', 'X@y.com')")
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            conn.execute("INSERT INTO users (username, email) VALUES ('b', 'x@Y.com')")

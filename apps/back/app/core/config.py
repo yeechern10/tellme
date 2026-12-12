@@ -104,8 +104,15 @@ class Settings(BaseSettings):
     SERPER_API_KEY: SecretStr | None = None
 
     # ---------- llm details ----------
-    CHAT_AGENT_SOURCE: str = "ollama"
-    CHAT_AGENT_MODEL: str = "maternion/minicpm5:2b"
+    # chat agent and its interest extraction; unset values fall back to AGENT_* / JUDGER_*
+    CHAT_AGENT_SOURCE: Optional[str] = None
+    CHAT_AGENT_MODEL: Optional[str] = None
+    CHAT_JUDGER_SOURCE: Optional[str] = None
+    CHAT_JUDGER_MODEL: Optional[str] = None
+    CHAT_INTEREST_AGENT_SOURCE: Optional[str] = None
+    CHAT_INTEREST_AGENT_MODEL: Optional[str] = None
+    CHAT_INTEREST_JUDGER_SOURCE: Optional[str] = None
+    CHAT_INTEREST_JUDGER_MODEL: Optional[str] = None
 
     ARTICLE_EVENT_GROUPING_AGENT_SOURCE: Optional[str] = None
     ARTICLE_EVENT_GROUPING_AGENT_MODEL: Optional[str] = None
@@ -141,6 +148,29 @@ class Settings(BaseSettings):
     # articles left uncertain by grouping and resolution get a full-text review (one extra call per 8 articles)
     UNCERTAIN_RESOLUTION_ENABLED: bool = True
     
+    # ---------- interests, chat, Today, digest ----------
+    INTEREST_HALF_LIFE_DAYS: Annotated[float, Field(gt=0)] = 30
+    INTEREST_W_CHAT: float = 1.0
+    INTEREST_W_FILTER: float = 0.5
+    INTEREST_W_VIEW: float = 0.3
+    INTEREST_KEYWORD_MIN_SIMILARITY: float = 0.55
+    ONBOARDING_MIN_FOLLOWS: Annotated[int, Field(ge=0)] = 3
+    CHAT_HISTORY_MESSAGES: Annotated[int, Field(ge=1)] = 20
+    CHAT_MAX_TOOL_CALLS: Annotated[int, Field(ge=1)] = 6
+    CHAT_BUILDS_PER_USER_PER_DAY: Annotated[int, Field(ge=0)] = 3
+    CHAT_BUILD_MAX_QUERIES: Annotated[int, Field(ge=1, le=20)] = 3
+    TODAY_MAX_EVENTS: Annotated[int, Field(ge=1, le=100)] = 20
+    DIGEST_LEARNED_TOPICS_PER_USER: Annotated[int, Field(ge=0)] = 5
+    DIGEST_MAX_QUERIES: Annotated[int, Field(ge=1, le=20)] = 20
+    DIGEST_LANGUAGE: str = "en"
+    DIGEST_SERVICE_TOKEN: SecretStr | None = None
+    SMTP_HOST: Optional[str] = None
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: Optional[str] = None
+    SMTP_PASSWORD: SecretStr | None = None
+    SMTP_FROM: Optional[str] = None
+    SMTP_STARTTLS: bool = True
+
     # ---------- api keys ----------
     OPENAI_API_KEY: SecretStr | None = None
     DEEPSEEK_API_KEY: SecretStr | None = None
@@ -249,6 +279,7 @@ class Settings(BaseSettings):
 
     STEP_PREFIXES: ClassVar[tuple[str, ...]] = (
         "ARTICLE_EVENT_GROUPING", "EVENT_RESOLUTION", "UNCERTAIN_RESOLUTION", "EVENT_SUMMARY", "EVENT_KEYWORD_MATCHING",
+        "CHAT", "CHAT_INTEREST",
     )
     
     @staticmethod

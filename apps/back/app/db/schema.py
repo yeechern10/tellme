@@ -14,6 +14,13 @@ TABLE_NAMES = {
     "event_companies": "event_companies",
     "user_locations": "user_locations",
     "user_companies": "user_companies",
+    "user_topic_interest": "user_topic_interest",
+    "chat_conversations": "chat_conversations",
+    "chat_messages": "chat_messages",
+    "chat_refs": "chat_refs",
+    "build_jobs": "build_jobs",
+    "digest_runs": "digest_runs",
+    "event_deliveries": "event_deliveries",
 }
 
 TABLE_FIELDS = {

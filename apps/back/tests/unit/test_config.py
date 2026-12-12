@@ -30,3 +30,11 @@ def test_settings_load_from_apps_back_env():
     assert ENV_PATH.name == ".env"
     assert ENV_PATH.parent.name == "back"
     assert Settings.model_config["env_file"] == ENV_PATH
+
+
+def test_chat_steps_fall_back_to_globals():
+    s = Settings(_env_file=None, AGENT_SOURCE="deepseek", AGENT_MODEL="m", JUDGER_SOURCE="ollama", JUDGER_MODEL="j")
+    assert (s.CHAT_AGENT_SOURCE, s.CHAT_AGENT_MODEL) == ("deepseek", "m")
+    assert (s.CHAT_INTEREST_JUDGER_SOURCE, s.CHAT_JUDGER_MODEL) == ("ollama", "j")
+    assert s.CHAT_BUILDS_PER_USER_PER_DAY == 3 and s.INTEREST_HALF_LIFE_DAYS == 30
+    assert s.DIGEST_SERVICE_TOKEN is None and s.SMTP_PORT == 587

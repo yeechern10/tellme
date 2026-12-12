@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from contextlib import asynccontextmanager
 import uvicorn
 from langchain_huggingface import HuggingFaceEmbeddings
@@ -23,10 +23,6 @@ logger = get_logger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting up...")
-    
-    if settings.chat_agent_api_key is None:
-        logger.error("CHAT_AGENT_API_KEY is not set. Please set it in the environment variables.")
-        raise HTTPException(status_code=500, detail="CHAT_AGENT_API_KEY is not set.")
     
     missing = settings.missing_required_keys()
     if missing:

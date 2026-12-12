@@ -19,7 +19,7 @@ How the system works (pipeline, agent pattern, prompts, DB) is in the root `CLAU
 | Scheduling | Apache Airflow 3.4.0 (LocalExecutor, own Postgres 16) |
 | UI | Gradio 6 (`apps/web/gradio-ui`, its own uv project; httpx client to the API, no DB access) |
 
-Default models: agents `deepseek` / `deepseek-flash`; judgers `ollama` / `gemma4:e4b`; chat agent `ollama` / `maternion/minicpm5:2b`. Code defaults: agent temperature 0.2, judger temperature 0, 3 attempts per call. The owner's `.env` overrides some of these: `AGENT_TEMPERATURE = 0.2`, `JUDGER_TEMPERATURE = 1.0`, `AGENT_MAX_RETRIES = 10`, `JUDGER_MAX_RETRIES = 30` (B0 and B1 ran with these).
+Default models: agents `deepseek` / `deepseek-flash`; judgers `ollama` / `gemma4:e4b`; chat agent falls back to the agent default. Code defaults: agent temperature 0.2, judger temperature 0, 3 attempts per call. The owner's `.env` overrides some of these: `AGENT_TEMPERATURE = 0.2`, `JUDGER_TEMPERATURE = 1.0`, `AGENT_MAX_RETRIES = 10`, `JUDGER_MAX_RETRIES = 30` (B0 and B1 ran with these).
 
 ## Hard constraints
 
@@ -40,6 +40,7 @@ Claude stops and asks before any change that would break one of these.
 - Airflow: `apps/dags`, UI on `127.0.0.1:8080`, secrets in the git-ignored `apps/dags/.env` (compose refuses to start without them). It calls the API at `TELLME_EVENTS_BUILD_URL` (default `http://host.docker.internal:8000/v1/events:build`) with a 900 s timeout and emails the result over SMTP (`TELLME_EMAIL_*`).
 - The embedding model and tokenizer load at API startup; the first start downloads them from Hugging Face. Embedding runs on CPU (no GPU on the dev machine).
 - The API refuses to start while a migration in `sql/migrations/` is pending. Jobs (`build_jobs` table): `JOB_WORKERS` 1, `JOB_RETENTION_DAYS` 30. Sessions: `SESSION_TTL_DAYS` 30, expired and revoked ones deleted at startup; failed logins `LOGIN_MAX_FAILURES_PER_ACCOUNT` 10 / `LOGIN_MAX_FAILURES_PER_IP` 50 per `LOGIN_FAILURE_WINDOW_SECONDS` 900 (signups count against the IP).
+- Chat, interests and digest (settings): `INTEREST_HALF_LIFE_DAYS` 30, signal weights `INTEREST_W_CHAT` 1.0 / `INTEREST_W_FILTER` 0.5 / `INTEREST_W_VIEW` 0.3, `INTEREST_KEYWORD_MIN_SIMILARITY` 0.55, `ONBOARDING_MIN_FOLLOWS` 3, `CHAT_HISTORY_MESSAGES` 20, `CHAT_MAX_TOOL_CALLS` 6, `CHAT_BUILDS_PER_USER_PER_DAY` 3, `CHAT_BUILD_MAX_QUERIES` 3, `TODAY_MAX_EVENTS` 20, `DIGEST_LEARNED_TOPICS_PER_USER` 5, `DIGEST_MAX_QUERIES` 20, `DIGEST_LANGUAGE` en, `DIGEST_SERVICE_TOKEN` (unset: digest endpoint 503), `SMTP_HOST` / `SMTP_PORT` 587 / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_FROM` / `SMTP_STARTTLS` (unset host or from: no emails). `CHAT_*` and `CHAT_INTEREST_*` model settings fall back to `AGENT_*` / `JUDGER_*`.
 - Concurrency and limits (settings, `.env` overrides): `EVENT_CONCURRENCY` 4 (8 measured in B3: no gain), `FETCH_CONCURRENCY` 8, `FETCH_PER_HOST` 2, `FETCH_TOTAL_TIMEOUT_SECONDS` 180, `LLM_TIMEOUT_SECONDS` 120, `OLLAMA_NUM_CTX` 16384, `AGENT_MAX_RETRIES` / `JUDGER_MAX_RETRIES` 3 (were 10 / 30).
 - Logs: `apps/back/logs/<logger>.log`.
 
