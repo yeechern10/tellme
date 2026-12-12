@@ -2,7 +2,6 @@ import math
 import re
 from typing import TypeVar
 
-from langchain_ollama import ChatOllama
 from langchain.messages import SystemMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
 from pydantic import BaseModel
@@ -11,8 +10,29 @@ from langfuse import get_client
 from ..invoke import invoke_with_retries
 from ..prompts import get_prompt
 from ...packages import get_llm_client
+from ..tokenizer import get_model_context_window_size
 
 T = TypeVar("T", bound=BaseModel)
+
+JUDGER_OUTPUT_RESERVE_TOKENS = 512  # the judger answers with one number, plus framing
+
+
+def _estimate_tokens(text: str) -> int:
+    return len(text) // 3 + 1  # overestimates for English; no tokenizer is loaded for judger models
+
+
+def fit_agent_input(agent_input: str, agent_output: str, prompt: str, context_tokens: int) -> str | None:
+    """`agent_input`, with its middle cut out if the judger's whole message would not fit `context_tokens`.
+    The output is never cut. Returns None when even the prompt and the output alone do not fit."""
+    room = context_tokens - _estimate_tokens(prompt) - _estimate_tokens(agent_output) - JUDGER_OUTPUT_RESERVE_TOKENS
+    if room <= 200:
+        return None
+    if _estimate_tokens(agent_input) <= room:
+        return agent_input
+    keep = (room - 50) * 3  # characters, leaving room for the marker
+    omitted = len(agent_input) - keep
+    return (agent_input[: keep // 2] + f"\n...[{omitted} characters of the agent input omitted to fit the judger's "
+            f"context]...\n" + agent_input[-(keep - keep // 2):])
 
 _NUMBER_RE = re.compile(
     r"(?<![\w.])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?(?![\w.])"
@@ -54,27 +74,27 @@ def score_agent_output(
     trace_id: str,
     observation_id: str,
     judger_name: str,
-    output_schema: type[T],
-    model_name: str,
-    model_source: str,
     judger_model_name: str,
     judger_model_source: str,
     judger_prompt_version: str,
     judger_temperature: float,
     max_retries: int,
     api_key: str,
+    score_ref: str = "",
+    judger_timeout: float = 120.0,
+    judger_num_ctx: int = 16384,
     logger=None,
 ):
-    # output_schema remains in the signature for compatibility with existing
-    # callers. Judgers now return a scalar score instead of structured output.
-    del output_schema
-
+    """Judge one agent call and post its `overall_score` to Langfuse. Runs as a background task; failures are
+    logged, never raised. `score_ref` (the agent call's group/event ref) keeps score ids unique per call."""
     llm_client = get_llm_client(
         model_source=judger_model_source,
         model_name=judger_model_name,
         api_key=api_key,
         temperature=judger_temperature,
         reasoning=False,
+        timeout=judger_timeout,
+        num_ctx=judger_num_ctx,
         logger=logger,
     )
 
@@ -84,6 +104,18 @@ def score_agent_output(
         lambda raw: {"raw": raw, "parsed": None, "parsing_error": None}
     )
     prompt = get_prompt(judger_name, version=judger_prompt_version)
+    context_tokens = get_model_context_window_size(judger_model_name, judger_model_source, logger,
+                                                   num_ctx=judger_num_ctx)
+    fitted = fit_agent_input(agent_input, agent_output, prompt, context_tokens)
+    if fitted is None:
+        if logger:
+            logger.warning(f"{judger_name}: the agent output alone exceeds the judger's {context_tokens}-token "
+                           f"context; not judged (trace {trace_id}).")
+        return
+    if fitted is not agent_input and logger:
+        logger.info(f"{judger_name}: agent input shortened from {len(agent_input)} to {len(fitted)} characters "
+                    f"to fit the judger's context.")
+    agent_input = fitted
     content = f"""
 agent_input:
 {agent_input}
@@ -108,10 +140,11 @@ agent_output:
             name="overall_score",
             value=round(score, 2),
             data_type="NUMERIC",
-            score_id=f"{trace_id}-{judger_name}.overall_score",
+            score_id=f"{trace_id}-{judger_name}{'-' + score_ref if score_ref else ''}.overall_score",
             metadata={
-                "judger_model_name": model_name,
-                "judger_model_source": model_source,
+                "judger_name": judger_name,
+                "judger_model_name": judger_model_name,
+                "judger_model_source": judger_model_source,
                 "judger_prompt_version": judger_prompt_version,
                 "model_name": agent_model_name,
                 "model_source": agent_model_source,

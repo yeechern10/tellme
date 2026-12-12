@@ -1,2 +1,3 @@
-def main() -> None:
-    print("Hello from gradio-ui!")
+from .app import build_ui, main
+
+__all__ = ["build_ui", "main"]

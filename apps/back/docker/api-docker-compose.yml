@@ -1,11 +1,55 @@
+x-api-env: &api-env
+  # Everything else comes from apps/back/.env (env_file). These override it for container networking.
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  OLLAMA_HOST: ${DOCKER_OLLAMA_HOST:-http://host.docker.internal:11434}
+  LANGFUSE_BASE_URL: ${DOCKER_LANGFUSE_BASE_URL:-http://host.docker.internal:3000}
+
 services:
   api:
     build:
       context: ..
       dockerfile: docker/Dockerfile
+    image: tellme-api
     container_name: tellme-api
     restart: unless-stopped
     ports:
       - "8000:8000"
     env_file:
       - ../.env
+    environment:
+      <<: *api-env
+      # The API's own user when APP_DB_USER and APP_DB_PASSWORD are set; otherwise the user in .env, as before.
+      POSTGRES_USER: ${APP_DB_USER:-${POSTGRES_USER}}
+      POSTGRES_PASSWORD: ${APP_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - tellme-hf-cache:/models/huggingface  # bge-m3 and the tokenizer download once, not per container
+      - tellme-api-logs:/app/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Schema and seed data, as the admin user: docker compose run --rm admin migrate | init-keywords
+  admin:
+    image: tellme-api
+    profiles: ["tools"]
+    env_file:
+      - ../.env
+    environment:
+      <<: *api-env
+      POSTGRES_USER: ${POSTGRES_ADMIN}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - tellme-hf-cache:/models/huggingface
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["migrate", "--status"]
+
+volumes:
+  tellme-hf-cache:
+  tellme-api-logs:

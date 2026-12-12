@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import ClassVar, Optional
+from typing import ClassVar, Literal, Optional
 from pydantic import SecretStr, field_validator, ValidationInfo, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 import logging
@@ -41,10 +41,18 @@ class Settings(BaseSettings):
     LOG_LEVEL: int = logging.INFO 
     
     # agent and judger settings
-    AGENT_MAX_RETRIES: int = 10
-    JUDGER_MAX_RETRIES: int = 30
-    AGENT_TEMPERATURE: float = 1
-    JUDGER_TEMPERATURE: float = 1
+    AGENT_MAX_RETRIES: int = 3  # attempts per agent call (parse failures, timeouts, 429/5xx)
+    JUDGER_MAX_RETRIES: int = 3
+    LLM_TIMEOUT_SECONDS: float = 120  # per request
+    OLLAMA_NUM_CTX: int = 16384  # Ollama context window; the summary input budget is capped to it
+    EVENT_CONCURRENCY: int = 4  # events summarized and tagged at once; 8 was no faster (B3: DeepSeek slows per call)
+    FETCH_CONCURRENCY: int = 8  # article pages fetched at once
+    FETCH_PER_HOST: int = 2  # ... and at most this many from one site
+    FETCH_TOTAL_TIMEOUT_SECONDS: float = 180  # pages not fetched by then count as failed
+    JOB_WORKERS: int = 1  # build jobs (POST /v1/jobs) run at once; more wait as queued
+    JOB_RETENTION_DAYS: int = 30  # finished jobs older than this are deleted at startup
+    AGENT_TEMPERATURE: float = 0.2  # extraction and classification: little variation wanted
+    JUDGER_TEMPERATURE: float = 0.0  # scores should be repeatable
     AGENT_SOURCE: str = "deepseek"
     AGENT_MODEL: str = "deepseek-flash"
     JUDGER_SOURCE: str = "ollama"
@@ -58,11 +66,13 @@ class Settings(BaseSettings):
     EVENT_RESOLUTION_AGENT_PROMPT_VERSION: str = "latest"
     EVENT_SUMMARY_AGENT_PROMPT_VERSION: str = "latest"
     EVENT_KEYWORD_MATCHING_AGENT_PROMPT_VERSION: str = "latest"
+    UNCERTAIN_RESOLUTION_AGENT_PROMPT_VERSION: str = "latest"
     
     ARTICLE_EVENT_GROUPING_JUDGER_PROMPT_VERSION: str = "latest"
     EVENT_RESOLUTION_JUDGER_PROMPT_VERSION: str = "latest"
     EVENT_SUMMARY_JUDGER_PROMPT_VERSION: str = "latest"
     EVENT_KEYWORD_MATCHING_JUDGER_PROMPT_VERSION: str = "latest"
+    UNCERTAIN_RESOLUTION_JUDGER_PROMPT_VERSION: str = "latest"
 
     # ---------- embedding ----------
     EMBEDDING_MODEL: str = "BAAI/bge-m3"
@@ -79,9 +89,10 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "tellme_db"
+    DB_POOL_MAX_SIZE: int = 6  # API connection pool: EVENT_CONCURRENCY event chains + 2
 
     # ---------- search ----------
-    SEARCH_API: str = "brave"             # 'brave' | 'serper'
+    SEARCH_API: Literal["brave"] = "brave"  # only Brave is implemented (collect_news.collect_article_pipeline)
     BRAVE_SEARCH_API_KEY: SecretStr | None = None
     SERPER_API_KEY: SecretStr | None = None
 
@@ -102,6 +113,9 @@ class Settings(BaseSettings):
     EVENT_KEYWORD_MATCHING_AGENT_SOURCE: Optional[str] = None
     EVENT_KEYWORD_MATCHING_AGENT_MODEL: Optional[str] = None
 
+    UNCERTAIN_RESOLUTION_AGENT_SOURCE: Optional[str] = None
+    UNCERTAIN_RESOLUTION_AGENT_MODEL: Optional[str] = None
+
     ARTICLE_EVENT_GROUPING_JUDGER_SOURCE: Optional[str] = None
     ARTICLE_EVENT_GROUPING_JUDGER_MODEL: Optional[str] = None
 
@@ -113,6 +127,12 @@ class Settings(BaseSettings):
 
     EVENT_KEYWORD_MATCHING_JUDGER_SOURCE: Optional[str] = None
     EVENT_KEYWORD_MATCHING_JUDGER_MODEL: Optional[str] = None
+
+    UNCERTAIN_RESOLUTION_JUDGER_SOURCE: Optional[str] = None
+    UNCERTAIN_RESOLUTION_JUDGER_MODEL: Optional[str] = None
+
+    # articles left uncertain by grouping and resolution get a full-text review (one extra call per 8 articles)
+    UNCERTAIN_RESOLUTION_ENABLED: bool = True
     
     # ---------- api keys ----------
     OPENAI_API_KEY: SecretStr | None = None
@@ -190,20 +210,22 @@ class Settings(BaseSettings):
     def event_keyword_matching_judger_api_key(self) -> SecretStr:
         return self._get_api_key(self.EVENT_KEYWORD_MATCHING_JUDGER_SOURCE)
 
-    def check_required_keys(self) -> bool:
-        required_keys = [
-            self.search_api_key,
-            self.article_event_grouping_api_key,
-            self.event_resolution_api_key,
-            self.event_summary_api_key,
-            self.event_keyword_matching_api_key,
-            self.article_event_grouping_judger_api_key,
-            self.event_resolution_judger_api_key,
-            self.event_summary_judger_api_key,
-            self.event_keyword_matching_judger_api_key,
-        ]
-        return all(key is not None for key in required_keys)
-    
+    _SOURCE_KEY_FIELDS: ClassVar[dict[str, str | None]] = {
+        "ollama": None,  # local; OLLAMA_API_KEY is optional
+        "openai": "OPENAI_API_KEY",
+        "deepseek": "DEEPSEEK_API_KEY",
+    }
+
+    def missing_required_keys(self) -> list[str]:
+        """Names of the API-key settings the configured search API and step sources need but are unset."""
+        needed = ["BRAVE_SEARCH_API_KEY"]
+        for prefix in self.STEP_PREFIXES:
+            for role in ("AGENT", "JUDGER"):
+                field = self._SOURCE_KEY_FIELDS.get(getattr(self, f"{prefix}_{role}_SOURCE"))
+                if field and field not in needed:
+                    needed.append(field)
+        return [name for name in needed if not (getattr(self, name) and getattr(self, name).get_secret_value())]
+
     _PROMPT_DIRS: ClassVar[dict[str, str]] = {
     "CHAT_AGENT_PROMPT_VERSION": "chat_agent",
     "ARTICLE_EVENT_GROUPING_AGENT_PROMPT_VERSION": "article_event_grouping_agent",
@@ -214,7 +236,13 @@ class Settings(BaseSettings):
     "EVENT_RESOLUTION_JUDGER_PROMPT_VERSION": "event_resolution_judger",
     "EVENT_SUMMARY_JUDGER_PROMPT_VERSION": "event_summary_judger",
     "EVENT_KEYWORD_MATCHING_JUDGER_PROMPT_VERSION": "event_keyword_matching_judger",
+    "UNCERTAIN_RESOLUTION_AGENT_PROMPT_VERSION": "uncertain_resolution_agent",
+    "UNCERTAIN_RESOLUTION_JUDGER_PROMPT_VERSION": "uncertain_resolution_judger",
     }
+
+    STEP_PREFIXES: ClassVar[tuple[str, ...]] = (
+        "ARTICLE_EVENT_GROUPING", "EVENT_RESOLUTION", "UNCERTAIN_RESOLUTION", "EVENT_SUMMARY", "EVENT_KEYWORD_MATCHING",
+    )
     
     @staticmethod
     def parse_prompt_version(v, prompt_dir: Path) -> str:
@@ -250,13 +278,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _apply_config_fallbacks(self):
-        TASK_PREFIXES = [
-            "ARTICLE_EVENT_GROUPING",
-            "EVENT_RESOLUTION",
-            "EVENT_SUMMARY",
-            "EVENT_KEYWORD_MATCHING",
-        ]
-        for prefix in TASK_PREFIXES:
+        for prefix in self.STEP_PREFIXES:
             for role in ["AGENT", "JUDGER"]:
                 s_key, m_key = f"{prefix}_{role}_SOURCE", f"{prefix}_{role}_MODEL"
                 if getattr(self, s_key) is None:

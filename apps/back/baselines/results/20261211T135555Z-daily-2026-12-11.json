@@ -1,0 +1,649 @@
+{
+  "measured_at": "2026-12-11T13:55:55.533677+00:00",
+  "sample": {
+    "name": "daily-2026-12-11",
+    "sha256": "cd5bbc851d2fe4ec0dafa70835ac9c9897984a264c3e2a85d31d59f712dd14a4",
+    "recorded_at": "2026-12-11T05:04:50.816873+00:00",
+    "query_list": [
+      "petaling jaya malaysia",
+      "nvidia",
+      "artificial intelligence"
+    ],
+    "time_range": "pd",
+    "articles": 44,
+    "articles_with_content": 27
+  },
+  "config": {
+    "git_commit": "a2306b5223eceafaeaa9ed293f61840a19be9c27",
+    "git_dirty": false,
+    "embedding_model": "BAAI/bge-m3",
+    "agent_temperature": 0.2,
+    "judger_temperature": 1.0,
+    "agent_max_retries": 10,
+    "judger_max_retries": 30,
+    "steps": {
+      "article_event_grouping": {
+        "agent": {
+          "source": "deepseek",
+          "model": "deepseek-flash",
+          "prompt_version": "v1.0.0"
+        },
+        "judger": {
+          "source": "ollama",
+          "model": "gemma4:e4b",
+          "prompt_version": "v3.0.0"
+        }
+      },
+      "event_resolution": {
+        "agent": {
+          "source": "deepseek",
+          "model": "deepseek-flash",
+          "prompt_version": "v1.1.1"
+        },
+        "judger": {
+          "source": "ollama",
+          "model": "gemma4:e4b",
+          "prompt_version": "v3.0.0"
+        }
+      },
+      "event_summary": {
+        "agent": {
+          "source": "deepseek",
+          "model": "deepseek-flash",
+          "prompt_version": "v1.0.0"
+        },
+        "judger": {
+          "source": "ollama",
+          "model": "gemma4:e4b",
+          "prompt_version": "v3.0.0"
+        }
+      },
+      "event_keyword_matching": {
+        "agent": {
+          "source": "deepseek",
+          "model": "deepseek-flash",
+          "prompt_version": "v1.0.0"
+        },
+        "judger": {
+          "source": "ollama",
+          "model": "gemma4:e4b",
+          "prompt_version": "v3.0.0"
+        }
+      }
+    }
+  },
+  "aggregate": {
+    "runs": 3,
+    "failed_runs": 0,
+    "failure_rate": 0.0,
+    "wall_seconds": {
+      "n": 3,
+      "mean": 123.21,
+      "median": 121.741,
+      "min": 120.284,
+      "max": 127.605
+    },
+    "stage_seconds": {
+      "collect_article_pipeline": {
+        "n": 3,
+        "mean": 86.693,
+        "median": 86.476,
+        "min": 85.782,
+        "max": 87.821
+      },
+      "group_articles_by_event": {
+        "n": 3,
+        "mean": 3.691,
+        "median": 3.886,
+        "min": 3.101,
+        "max": 4.085
+      },
+      "event_resolution": {
+        "n": 3,
+        "mean": 4.437,
+        "median": 4.824,
+        "min": 2.806,
+        "max": 5.68
+      },
+      "resolve_uncertain_articles": {
+        "n": 3,
+        "mean": 4.864,
+        "median": 4.718,
+        "min": 4.55,
+        "max": 5.325
+      },
+      "event_summary": {
+        "n": 3,
+        "mean": 56.121,
+        "median": 55.692,
+        "min": 50.441,
+        "max": 62.229
+      },
+      "match_keywords_to_event": {
+        "n": 3,
+        "mean": 24.984,
+        "median": 24.39,
+        "min": 22.195,
+        "max": 28.367
+      }
+    },
+    "events_per_run": {
+      "n": 3,
+      "mean": 12.0,
+      "median": 12,
+      "min": 11,
+      "max": 13
+    },
+    "steps": {
+      "article_event_grouping": {
+        "attempts_per_call": {
+          "n": 3,
+          "mean": 1.0,
+          "median": 1,
+          "min": 1,
+          "max": 1
+        },
+        "failed_calls": 0,
+        "input_tokens_per_run": {
+          "n": 3,
+          "mean": 4084.0,
+          "median": 4084,
+          "min": 4084,
+          "max": 4084
+        },
+        "output_tokens_per_run": {
+          "n": 3,
+          "mean": 958.333,
+          "median": 959,
+          "min": 940,
+          "max": 976
+        }
+      },
+      "event_keyword_matching": {
+        "attempts_per_call": {
+          "n": 36,
+          "mean": 1.0,
+          "median": 1.0,
+          "min": 1,
+          "max": 1
+        },
+        "failed_calls": 0,
+        "input_tokens_per_run": {
+          "n": 3,
+          "mean": 14033.0,
+          "median": 14185,
+          "min": 12930,
+          "max": 14984
+        },
+        "output_tokens_per_run": {
+          "n": 3,
+          "mean": 2716.667,
+          "median": 2736,
+          "min": 2524,
+          "max": 2890
+        }
+      },
+      "event_resolution": {
+        "attempts_per_call": {
+          "n": 11,
+          "mean": 1.0,
+          "median": 1,
+          "min": 1,
+          "max": 1
+        },
+        "failed_calls": 0,
+        "input_tokens_per_run": {
+          "n": 3,
+          "mean": 10763.667,
+          "median": 11523,
+          "min": 6701,
+          "max": 14067
+        },
+        "output_tokens_per_run": {
+          "n": 3,
+          "mean": 675.333,
+          "median": 704,
+          "min": 390,
+          "max": 932
+        }
+      },
+      "event_summary": {
+        "attempts_per_call": {
+          "n": 36,
+          "mean": 1.0,
+          "median": 1.0,
+          "min": 1,
+          "max": 1
+        },
+        "failed_calls": 0,
+        "input_tokens_per_run": {
+          "n": 3,
+          "mean": 37620.667,
+          "median": 37052,
+          "min": 36517,
+          "max": 39293
+        },
+        "output_tokens_per_run": {
+          "n": 3,
+          "mean": 4283.667,
+          "median": 4401,
+          "min": 4031,
+          "max": 4419
+        }
+      },
+      "uncertain_resolution": {
+        "attempts_per_call": {
+          "n": 6,
+          "mean": 1.0,
+          "median": 1.0,
+          "min": 1,
+          "max": 1
+        },
+        "failed_calls": 0,
+        "input_tokens_per_run": {
+          "n": 3,
+          "mean": 8782.0,
+          "median": 8964,
+          "min": 7215,
+          "max": 10167
+        },
+        "output_tokens_per_run": {
+          "n": 3,
+          "mean": 1020.0,
+          "median": 1022,
+          "min": 852,
+          "max": 1186
+        }
+      }
+    },
+    "judger_overall_score": {
+      "article_event_grouping_judger": {
+        "n": 3,
+        "mean": 0.92,
+        "median": 0.92,
+        "min": 0.91,
+        "max": 0.93
+      },
+      "event_keyword_matching_judger": {
+        "n": 36,
+        "mean": 0.849,
+        "median": 0.86,
+        "min": 0.6,
+        "max": 1.0
+      },
+      "event_resolution_judger": {
+        "n": 11,
+        "mean": 0.914,
+        "median": 1.0,
+        "min": 0.5,
+        "max": 1.0
+      },
+      "event_summary_judger": {
+        "n": 36,
+        "mean": 0.904,
+        "median": 0.91,
+        "min": 0.85,
+        "max": 0.95
+      },
+      "uncertain_resolution_judger": {
+        "n": 6,
+        "mean": 0.892,
+        "median": 0.9,
+        "min": 0.85,
+        "max": 0.95
+      }
+    },
+    "judger_failures": 0
+  },
+  "runs": [
+    {
+      "ok": true,
+      "error": null,
+      "wall_seconds": 127.60490140000184,
+      "stage_seconds": {
+        "collect_article_pipeline": 87.82082920000539,
+        "group_articles_by_event": 3.8860084999905666,
+        "event_resolution": 5.6803316000005,
+        "resolve_uncertain_articles": 4.550184400010039,
+        "event_summary": 62.22885270002007,
+        "match_keywords_to_event": 28.367321900004754
+      },
+      "attempts": {
+        "article_event_grouping": [
+          1
+        ],
+        "event_resolution": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "uncertain_resolution": [
+          1,
+          1
+        ],
+        "event_summary": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "event_keyword_matching": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "failed_calls": {},
+      "input_tokens": {
+        "article_event_grouping": 4084,
+        "event_resolution": 14067,
+        "uncertain_resolution": 7215,
+        "event_summary": 39293,
+        "event_keyword_matching": 14984
+      },
+      "output_tokens": {
+        "article_event_grouping": 959,
+        "event_resolution": 932,
+        "uncertain_resolution": 852,
+        "event_summary": 4401,
+        "event_keyword_matching": 2890
+      },
+      "judger_scores": {
+        "article_event_grouping_judger": [
+          0.93
+        ],
+        "event_resolution_judger": [
+          1.0,
+          1.0,
+          0.6,
+          1.0,
+          0.95
+        ],
+        "uncertain_resolution_judger": [
+          0.85,
+          0.9
+        ],
+        "event_summary_judger": [
+          0.9,
+          0.95,
+          0.91,
+          0.92,
+          0.91,
+          0.85,
+          0.88,
+          0.95,
+          0.9,
+          0.9,
+          0.85,
+          0.9,
+          0.85
+        ],
+        "event_keyword_matching_judger": [
+          0.87,
+          1.0,
+          0.9,
+          0.85,
+          0.7,
+          0.85,
+          0.85,
+          0.9,
+          0.8,
+          0.85,
+          0.9,
+          0.7,
+          1.0
+        ]
+      },
+      "judger_failures": 0,
+      "events": 13,
+      "articles": 44
+    },
+    {
+      "ok": true,
+      "error": null,
+      "wall_seconds": 120.28409400000237,
+      "stage_seconds": {
+        "collect_article_pipeline": 85.78213809999579,
+        "group_articles_by_event": 3.1006148000014946,
+        "event_resolution": 2.805748399987351,
+        "resolve_uncertain_articles": 5.325390799989691,
+        "event_summary": 55.69205800000054,
+        "match_keywords_to_event": 24.390137499998673
+      },
+      "attempts": {
+        "article_event_grouping": [
+          1
+        ],
+        "event_resolution": [
+          1,
+          1
+        ],
+        "uncertain_resolution": [
+          1,
+          1
+        ],
+        "event_summary": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "event_keyword_matching": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "failed_calls": {},
+      "input_tokens": {
+        "article_event_grouping": 4084,
+        "event_resolution": 6701,
+        "uncertain_resolution": 10167,
+        "event_summary": 36517,
+        "event_keyword_matching": 14185
+      },
+      "output_tokens": {
+        "article_event_grouping": 940,
+        "event_resolution": 390,
+        "uncertain_resolution": 1186,
+        "event_summary": 4419,
+        "event_keyword_matching": 2736
+      },
+      "judger_scores": {
+        "article_event_grouping_judger": [
+          0.91
+        ],
+        "event_resolution_judger": [
+          1.0,
+          1.0
+        ],
+        "uncertain_resolution_judger": [
+          0.9,
+          0.85
+        ],
+        "event_summary_judger": [
+          0.95,
+          0.95,
+          0.85,
+          0.91,
+          0.85,
+          0.91,
+          0.95,
+          0.9,
+          0.92,
+          0.91,
+          0.91,
+          0.85
+        ],
+        "event_keyword_matching_judger": [
+          0.9,
+          0.7,
+          0.9,
+          0.75,
+          0.9,
+          0.8,
+          0.9,
+          0.9,
+          1.0,
+          0.75,
+          0.8,
+          0.9
+        ]
+      },
+      "judger_failures": 0,
+      "events": 12,
+      "articles": 44
+    },
+    {
+      "ok": true,
+      "error": null,
+      "wall_seconds": 121.74121370000648,
+      "stage_seconds": {
+        "collect_article_pipeline": 86.47603990000789,
+        "group_articles_by_event": 4.085305100001278,
+        "event_resolution": 4.8238797999947565,
+        "resolve_uncertain_articles": 4.717880500000319,
+        "event_summary": 50.44082009998965,
+        "match_keywords_to_event": 22.194665699993493
+      },
+      "attempts": {
+        "article_event_grouping": [
+          1
+        ],
+        "event_resolution": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "uncertain_resolution": [
+          1,
+          1
+        ],
+        "event_summary": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "event_keyword_matching": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "failed_calls": {},
+      "input_tokens": {
+        "article_event_grouping": 4084,
+        "event_resolution": 11523,
+        "uncertain_resolution": 8964,
+        "event_summary": 37052,
+        "event_keyword_matching": 12930
+      },
+      "output_tokens": {
+        "article_event_grouping": 976,
+        "event_resolution": 704,
+        "uncertain_resolution": 1022,
+        "event_summary": 4031,
+        "event_keyword_matching": 2524
+      },
+      "judger_scores": {
+        "article_event_grouping_judger": [
+          0.92
+        ],
+        "event_resolution_judger": [
+          1.0,
+          1.0,
+          0.5,
+          1.0
+        ],
+        "uncertain_resolution_judger": [
+          0.95,
+          0.9
+        ],
+        "event_summary_judger": [
+          0.92,
+          0.92,
+          0.92,
+          0.91,
+          0.92,
+          0.88,
+          0.9,
+          0.9,
+          0.9,
+          0.91,
+          0.92
+        ],
+        "event_keyword_matching_judger": [
+          0.9,
+          0.9,
+          0.8,
+          0.85,
+          0.9,
+          0.85,
+          0.9,
+          0.8,
+          0.9,
+          0.8,
+          0.6
+        ]
+      },
+      "judger_failures": 0,
+      "events": 11,
+      "articles": 44
+    }
+  ]
+}

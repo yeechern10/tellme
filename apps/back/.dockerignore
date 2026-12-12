@@ -1,0 +1,17 @@
+# Only app/, data/, sql/, pyproject.toml and uv.lock go into the image.
+.env
+.env.*
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+*.egg-info
+logs
+baselines
+tests
+tools
+notebook
+**/*.ipynb
+docker-compose.yml
+docker/*.yml

@@ -5,12 +5,8 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "argon2-cffi>=25.1.0",
-    "bs4>=0.0.2",
     "cloudscraper>=1.2.71",
-    "dotenv>=0.9.9",
     "fastapi>=0.143.0",
-    "gradio>=6.30.0",
     "huggingface-hub>=0.33.4,<2.0.0",
     "langchain>=1.4.7",
     "langchain-deepseek>=1.2.1",
@@ -18,35 +14,40 @@ dependencies = [
     "langchain-ollama>=1.1.0",
     "langchain-openai>=1.7.2",
     "langfuse>=5.2.0",
-    "openai>=3.26.1",
-    "playwright>=1.64.0",
-    "prometheus-client>=0.26.0",
+    "pgvector>=0.5.1",
     "psycopg-pool>=3.3.3",
     "psycopg[binary]>=3.3.6",
     "pydantic-settings>=2.16.3",
     "requests>=2.34.2",
-    "scikit-learn>=1.9.1",
-    "selenium>=4.51.0",
     "sentence-transformers>=6.2.0",
+    "torch>=2.15.0",  # direct only so [tool.uv.sources] can pick the CPU build on Linux
     "tiktoken>=0.14.0",
+    "tqdm>=4.70.1",
     "trafilatura>=2.3.1",
     "transformers>=5.19.0",
+    "uvicorn>=0.54.0",
     "watchfiles>=1.3.0",
 ]
 
 [dependency-groups]
 dev = [
-    "gradio>=6.30.0",
     "ipykernel>=7.4.0",
+    "pandas>=3.0.6",
+    "pytest>=9.2.0",
+    "pytest-mock>=3.17.0",
+    "ruff>=0.17.7",
+    "testcontainers[postgres]>=4.15.0",
 ]
 
 [project.scripts]
 init-keywords = "app.db.init_keywords_table:main"
+migrate = "app.db.migrate:main"
+baseline = "tools.baseline:main"
 tellme = "app.main:main"
-test-event-api = "test.test_event_api:main"
+test-event-api = "tests.smoke_event_api:main"
 
 [tool.setuptools.packages.find]
-include = ["app*", "test*"]
+include = ["app*", "tests*", "tools*"]
 exclude = ["logs*", "db*"]
 
 [build-system]
@@ -55,3 +56,34 @@ build-backend = "setuptools.build_meta"
 
 [tool.uv]
 package = true
+
+# Linux (the API container) installs the CPU-only torch build; PyPI's Linux wheel pulls ~3 GB of CUDA libraries.
+# Windows and macOS PyPI wheels are CPU builds already.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+extend-exclude = ["*.ipynb"]
+
+[tool.ruff.lint]
+# Start narrow (real bugs + unused code); widen as phases clean the code up.
+select = ["E4", "E7", "E9", "F", "B"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Body"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "characterization: records current behaviour to guard behaviour-preserving refactors; never asserts known bugs as desired",
+    "target: describes corrected behaviour; added failing before the fix it covers",
+    "db: needs a pgvector Postgres (testcontainers / Docker)",
+]

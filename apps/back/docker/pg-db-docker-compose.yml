@@ -7,11 +7,22 @@ services:
       POSTGRES_USER: ${POSTGRES_ADMIN}
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD}
       POSTGRES_DB: tellme_db
+      # Optional: a separate API user that cannot change the schema (docker/initdb/02-app-user.sh).
+      APP_DB_USER: ${APP_DB_USER:-}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-}
     ports:
       - "5432:5432"
     volumes:
       - tellme-postgres-data:/var/lib/postgresql
-      - ../sql/init.sql:/docker-entrypoint-initdb.d/init.sql
+      # Run once, on an empty volume, in name order.
+      - ../sql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./initdb/02-app-user.sh:/docker-entrypoint-initdb.d/02-app-user.sh:ro
+      - ../sql/roles/app_user.sql:/docker-entrypoint-initdb.d/app_user.sql.in:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
 volumes:
   tellme-postgres-data:

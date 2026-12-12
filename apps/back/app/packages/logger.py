@@ -12,11 +12,10 @@ def get_logger(name: str, log_file: str = None, log_level: int = logging.INFO) -
         A logger with the given name and log level.
     """
     logger = logging.getLogger(name)
-
-    if logger.hasHandlers():
-        return logger
-
     logger.setLevel(log_level)
+
+    if logger.handlers:  # already configured by an earlier call
+        return logger
 
     # log directory
     log_dir = Path(__file__).parent.parent.parent / "logs"

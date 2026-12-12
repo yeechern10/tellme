@@ -1,5 +1,4 @@
 from functools import lru_cache
-from psycopg_pool import ConnectionPool
 
 from app.core.config import Settings, settings
 

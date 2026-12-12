@@ -1,22 +1,25 @@
-from fastapi import APIRouter, Depends, BackgroundTasks, Request
-from pydantic import BaseModel
+from datetime import datetime
+from typing import Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException, Query, Request
+from psycopg.rows import dict_row
 from langfuse import observe, get_client
 
 from ...core.config import Settings
-from ...schemas import EventRequest, KeywordShow, ArticleShow, EventResponse
+from ...schemas import (EventRequest, EventResponse, StoredEventResponse, StoredEventShow,  # noqa: F401
+                        build_event_response, stored_event_show)  # EventResponse, build_event_response re-exported
 from ..deps import get_settings
 from ...core.pipeline import article_event_pipeline
+from ...db.retrieve import get_stored_event, list_recent_events
 from ...packages import get_logger
 
 router = APIRouter()
 
-class TaskCreated(BaseModel):
-    task_id: str
-    status: str = "pending"
 
 @router.post("/events:build")
 @observe(name="build_events")
-async def build_events(
+def build_events(
     request: Request,
     payload: EventRequest,
     background_tasks: BackgroundTasks,
@@ -33,46 +36,45 @@ async def build_events(
     background_tasks=background_tasks,
     tokenizer=request.app.state.tokenizer,
     embedding_model=request.app.state.embedding_model,
-    logger=logger
+    logger=logger,
+    db=request.app.state.db,
     )
     
     get_client().update_current_span(
         metadata={
-            "model_name": settings.AGENT_MODEL if settings.AGENT_MODEL == settings.ARTICLE_EVENT_GROUPING_AGENT_MODEL else settings.ARTICLE_EVENT_GROUPING_AGENT_MODEL,
-            "model_source": settings.AGENT_SOURCE if settings.AGENT_SOURCE == settings.ARTICLE_EVENT_GROUPING_AGENT_SOURCE else settings.ARTICLE_EVENT_GROUPING_AGENT_SOURCE,
+            "model_name": settings.ARTICLE_EVENT_GROUPING_AGENT_MODEL,
+            "model_source": settings.ARTICLE_EVENT_GROUPING_AGENT_SOURCE,
             "temperature": settings.AGENT_TEMPERATURE,            
         }
     )
     
-    response = []
-    for event in events:
-        keywords = sorted(event.keywords.values(), key=lambda k: k[1]) # Sort keywords by importance score
-        keywords_show = []
-        for keyword in keywords:
-            keywords_show.append(KeywordShow(
-                label=keyword[0].label,
-                path=[path.strip() for path in keyword[0].path_str.split(">")]
-            ))
-        
-        response.append({
-            # "event_id": str(event.id),
-            "title": event.title,
-            "summary": event.summary,
-            "published_at_range": event.published_at_range,
-            "importance_score": event.importance_score,
-            "keywords": keywords_show,
-            "articles": [
-                ArticleShow(
-                    title=article.title,
-                    link=article.link,
-                    snippet=article.snippet,
-                    published_at=article.published_at,
-                    source=article.source
-                ) for article in event.articles.values()
-            ]
-        })
-        
-    logger.info(f"Built {len(response)} events.")
+    response = build_event_response(events)
+    logger.info(f"Built {len(response.events)} events.")
+    return response
     
-    return EventResponse(events=response)
-    
+
+
+@router.get("/events", response_model=StoredEventResponse)
+def list_events(
+    request: Request,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    since: Optional[datetime] = Query(None, description="Only events last published at or after this time"),
+    until: Optional[datetime] = Query(None, description="Only events last published at or before this time"),
+    keyword: Optional[str] = Query(None, description="A keyword source_id (GET /v1/keywords); includes the keywords below it"),
+    min_importance: Optional[float] = Query(None, ge=0, le=1, description="Only events at least this important"),
+) -> StoredEventResponse:
+    """Stored events, newest first, in the build response's shape plus each event's id."""
+    with request.app.state.db.connection() as conn:
+        events = list_recent_events(conn.cursor(row_factory=dict_row), limit=limit, since=since, until=until,
+                                    keyword=keyword, min_importance=min_importance, offset=offset)
+    return StoredEventResponse(events=[stored_event_show(e) for e in events])
+
+
+@router.get("/events/{event_id}", response_model=StoredEventShow)
+def get_event(request: Request, event_id: UUID) -> StoredEventShow:
+    with request.app.state.db.connection() as conn:
+        event = get_stored_event(conn.cursor(row_factory=dict_row), event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="event not found")
+    return stored_event_show(event)

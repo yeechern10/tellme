@@ -1,349 +1,352 @@
+"""The event pipeline: collect articles, load what the DB already knows, then group, resolve, summarize and tag.
+
+Each stage reads and updates one `PipelineState`. Stages call the step functions through this module's
+globals (`collect_article_pipeline`, `group_articles_by_event`, ...); `tools/baseline.py` times them there.
+"""
+
+import contextvars
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from logging import Logger
+from typing import Literal, Optional
+from uuid import UUID
+
 from fastapi import BackgroundTasks
 from langchain_huggingface import HuggingFaceEmbeddings
-from typing import Optional, Literal
-from logging import Logger
-from tqdm import tqdm
-from uuid import UUID
+from langfuse import get_client
 from psycopg.rows import dict_row
+from tqdm import tqdm
 
+from ..db.connect_db import Database, DirectDatabase
+from ..db.retrieve import get_articles_events, get_event_keywords, get_similar_articles
+from ..db.update_record import mark_articles_discarded
 from ..domain import Article, Event, Keyword
-from ..llm.detect_event import TokenizerWrapper, group_articles_by_event, event_resolution, event_summary
-from ..db.retrieve import get_article_event, get_event_keywords, get_similar_articles
-from ..db.connect_db import connect_to_postgres
-from ..packages import collect_article_pipeline, get_logger
+from ..llm.agent_runner import PipelineSteps
+from ..llm.grouping import group_articles_by_event
 from ..llm.match_keyword import match_keywords_to_event
+from ..llm.refs import RefMap
+from ..llm.resolution import event_resolution
+from ..llm.summary import event_summary
+from ..llm.tokenizer import TokenizerWrapper
+from ..llm.uncertain import ARTICLES_PER_CALL, resolve_uncertain_articles
+from ..packages import collect_article_pipeline, get_logger
 from .config import Settings
 
+EventKey = UUID | str  # stored events by UUID; events created in this run by "new_event_<n>"
 
-def article_event_pipeline(
-    settings: Settings,
-    query_list: list[str], 
-    time_range: Literal["pd", "pw", "pm", "py"],
-    language: str,
-    background_tasks: Optional[BackgroundTasks] = None,
-    tokenizer: Optional[TokenizerWrapper] = None,
-    embedding_model: Optional[HuggingFaceEmbeddings] = None,
-    logger: Optional[Logger]=None,
-    ) -> list[Event]:
-    if logger is None:
-        logger = get_logger(__name__, log_level=settings.LOG_LEVEL)
-    
-    ARTICLES_DICT : dict[UUID, Article] = {}
-    EVENTS_DICT : dict[UUID, Event] = {}
-    KEYWORDS_DICT : dict[UUID, Keyword] = {}
-    print(f'pipeline started')
-    
-    if not tokenizer:
-        tokenizer = TokenizerWrapper(settings.EVENT_SUMMARY_AGENT_MODEL, settings.EVENT_SUMMARY_AGENT_SOURCE, logger)
-    
-    retrieved_article_dict = collect_article_pipeline(
+
+@dataclass
+class PipelineState:
+    articles: dict[UUID, Article] = field(default_factory=dict)
+    events: dict[EventKey, Event] = field(default_factory=dict)
+    keywords: dict[UUID, Keyword] = field(default_factory=dict)
+    article_refs: RefMap[UUID] = field(default_factory=lambda: RefMap("A"))
+    event_refs: RefMap[EventKey] = field(default_factory=lambda: RefMap("E"))
+    to_process_ids: set[UUID] = field(default_factory=set)  # articles returned by this run's search
+    existing_event_ids: set[UUID] = field(default_factory=set)  # events those articles already belong to
+    same_batch_event_ids: set[EventKey] = field(default_factory=set)
+    discarded_ids: set[UUID] = field(default_factory=set)
+    uncertain_ids: set[UUID] = field(default_factory=set)
+    groups: list[dict] = field(default_factory=list)
+    updated_event_ids: set[EventKey] = field(default_factory=set)
+    new_event_ids: set[str] = field(default_factory=set)
+    failed_event_ids: set[EventKey] = field(default_factory=set)
+    failed_events: list[dict] = field(default_factory=list)  # {"title", "error"} per failed event
+
+    @property
+    def changed_event_ids(self) -> set[EventKey]:
+        return self.updated_event_ids | self.new_event_ids
+
+
+def collect(state: PipelineState, settings: Settings, query_list: list[str], time_range: str, language: str,
+            embedding_model: Optional[HuggingFaceEmbeddings], db: Database, logger: Logger) -> None:
+    """Stage 1: search, fetch, embed and store articles; give each a short ref."""
+    articles = collect_article_pipeline(
         search_api=settings.SEARCH_API,
         search_api_key=settings.search_api_key.get_secret_value(),
         query_list=query_list,
         time_range=time_range,
         language=language,
         embedding_model=embedding_model,
-        logger=logger
+        logger=logger,
+        db=db,
+        fetch_concurrency=settings.FETCH_CONCURRENCY,
+        fetch_per_host=settings.FETCH_PER_HOST,
+        fetch_total_timeout=settings.FETCH_TOTAL_TIMEOUT_SECONDS,
     )
-    
-    if not retrieved_article_dict:
-        logger.warning("No articles retrieved from the search API.")
-        return []
-    
-    ARTICLES_DICT.update(retrieved_article_dict)
-    
-    to_process_article_ids = set(retrieved_article_dict.keys())
-    
-    # generate ref_id_map for articles
-    article_ref_id_map = {}
-    for idx, article_id in enumerate(ARTICLES_DICT.keys(), start=1):
-        ref = f"A_{idx}"
-        article_ref_id_map[ref] = article_id
-        ARTICLES_DICT[article_id].ref_id = ref
+    state.articles.update(articles)
+    state.to_process_ids = set(articles)
+    for article_id in state.articles:
+        state.article_refs.add(article_id)
 
-    existed_event_ids = set()
-    same_batch_event_ids = set()
-    
-    logger.info(f"Collecting similar articles and related events from db.")
-    with connect_to_postgres() as conn:
-        cursor = conn.cursor( row_factory=dict_row )
-        for article_id in to_process_article_ids:
-            article = ARTICLES_DICT.get(article_id)
-            if not article:
-                logger.error(f"Article with ID {article_id} not found in ARTICLES_DICT.")
-                continue
-            # check if articles related with events
-            existed_event_ids.update(get_article_event(cursor, article, EVENTS_DICT, logger=logger))
 
-            # check if articles have similar articles in the database
-            same_batch_event_ids.update(existed_event_ids)
-
-            # get event from similar articles
-            similar_article_ids = get_similar_articles(cursor, article_id, ARTICLES_DICT, threshold=0.2, top_k=5, logger=logger)
-            
-            if similar_article_ids:
-                for similar_article_id in similar_article_ids:
-                    # check if similar articles related with events
-                    get_article_event(
-                        cursor,
-                        ARTICLES_DICT.get(similar_article_id),
-                        EVENTS_DICT,
-                        logger=logger
-                    )
+def load_context(state: PipelineState, db: Database, logger: Logger) -> None:
+    """Stage 2: load the events the new articles (and their similar stored articles) already belong to."""
+    logger.info("Collecting similar articles and related events from db.")
+    with db.connection() as conn:
+        cursor = conn.cursor(row_factory=dict_row)
+        new_articles = [state.articles[i] for i in state.to_process_ids]
+        state.existing_event_ids = get_articles_events(cursor, new_articles, state.events, logger=logger)
+        similar_ids = set()
+        for article_id in state.to_process_ids:  # one HNSW lookup per new article
+            similar_ids.update(get_similar_articles(cursor, article_id, state.articles, threshold=0.2, top_k=5,
+                                                    logger=logger))
+        get_articles_events(cursor, [state.articles[i] for i in similar_ids], state.events, logger=logger)
 
         # Existing events are returned even when their article group is skipped.
         # Load their keyword relationships so the API can serialize them fully.
-        for event_id in existed_event_ids:
-            event = EVENTS_DICT.get(event_id)
-            if event:
-                get_event_keywords(cursor, event, KEYWORDS_DICT, logger=logger)
-    
-    
-    # generate ref and ref_id_map for events
-    event_ref_id_map = {}
-    for idx, event_id in enumerate(EVENTS_DICT.keys(), start=1):
-        ref = f"E_{idx}"
-        event_ref_id_map[ref] = event_id
-        EVENTS_DICT[event_id].ref_id = ref
-    
-    # TODO: implement method to avoid exceed the context length limit of LLM, e.g. split the articles into multiple batches and process them separately
-    
+        for event_id in state.existing_event_ids:
+            get_event_keywords(cursor, state.events[event_id], state.keywords, logger=logger)
+
+    state.same_batch_event_ids.update(state.existing_event_ids)
+    for event_id in state.events:
+        state.event_refs.add(event_id)
+
+
+def group(state: PipelineState, steps: PipelineSteps, background_tasks: Optional[BackgroundTasks],
+          db: Database, logger: Logger) -> None:
+    """Stage 3: group the new articles into candidate events; persist the agent's non-event verdicts."""
     logger.info("Starting articles grouping...")
-    # group retrived articles
-    group_result = group_articles_by_event(
-        to_process_article_ids,
-        articles_dict=ARTICLES_DICT,
-        agent_model_name=settings.ARTICLE_EVENT_GROUPING_AGENT_MODEL,
-        agent_model_source=settings.ARTICLE_EVENT_GROUPING_AGENT_SOURCE,
-        agent_api_key=settings.article_event_grouping_api_key.get_secret_value(),
-        agent_prompt_version=settings.ARTICLE_EVENT_GROUPING_AGENT_PROMPT_VERSION,
-        agent_temperature=settings.AGENT_TEMPERATURE,
-        agent_max_retries=settings.AGENT_MAX_RETRIES,
-        background_tasks=background_tasks,
-        judger_model_name=settings.ARTICLE_EVENT_GROUPING_JUDGER_MODEL,
-        judger_model_source=settings.ARTICLE_EVENT_GROUPING_JUDGER_SOURCE,
-        judger_api_key=settings.article_event_grouping_judger_api_key.get_secret_value(),
-        judger_prompt_version=settings.ARTICLE_EVENT_GROUPING_JUDGER_PROMPT_VERSION,
-        judger_max_retries=settings.JUDGER_MAX_RETRIES,
-        judger_temperature=settings.JUDGER_TEMPERATURE,
-        logger=logger
-    )
-    
-    discarded_article_ids = set()
-    if group_result.get('non_event_articles'):
-        for discarded_article in group_result['non_event_articles']:
-            article_id = article_ref_id_map.get(discarded_article['article_ref'])
-            if article_id:
-                discarded_article_ids.add(article_id)
-                ARTICLES_DICT[article_id].discarded = True
-                ARTICLES_DICT[article_id].discarded_reason = discarded_article.get('reason', 'Unknown')
+    result = group_articles_by_event(state.to_process_ids, articles_dict=state.articles,
+                                     article_refs=state.article_refs, step=steps.grouping,
+                                     background_tasks=background_tasks, logger=logger)
+    refs = state.article_refs
 
+    for verdict in result.get("non_event_articles") or []:
+        for article_id in refs.ids([verdict["article_ref"]], logger, "article"):
+            state.discarded_ids.add(article_id)
+            state.articles[article_id].discarded = True
+            state.articles[article_id].discarded_reason = verdict.get("reason", "Unknown")
+    if state.discarded_ids:
+        with db.connection() as conn:
+            mark_articles_discarded(conn, [state.articles[i] for i in state.discarded_ids], logger=logger)
 
-    event_groups = []
-    for event_group in group_result['event_groups']:
-        group_article_ids = []
-        
-        for ref in event_group['article_refs']:
-            article_id = article_ref_id_map.get(ref)
-            if article_id and not ARTICLES_DICT.get(article_id).event_ids and article_id not in discarded_article_ids:
-                # add article_id to group_article_ids only if it has no existing event_ids
-                group_article_ids.append(article_id)
-                
-        if not group_article_ids:
-            logger.debug(
-                "Skipping event group %s because no eligible articles remain.",
-                event_group["group_ref"],
-            )
+    for event_group in result["event_groups"]:
+        # Only articles not yet in an event and not discarded go on to resolution.
+        article_ids = [i for i in refs.ids(event_group["article_refs"], logger, "article")
+                       if not state.articles[i].event_ids and i not in state.discarded_ids]
+        if not article_ids:
+            logger.debug("Skipping event group %s because no eligible articles remain.", event_group["group_ref"])
             continue
-        
-        # group_article_ids = [article_ref_id_map[ref] for ref in event_group['article_refs']]
-        event_groups.append({
-            "group_ref": event_group['group_ref'],
-            "event_candidate_title": event_group['event_candidate_title'],
-            "article_ids": group_article_ids,
-            "grouping_evidence": event_group['grouping_evidence'],
-            "confidence": event_group['confidence']
-        })
-    
-    
-    uncertainty_article_ids = set()
-    if group_result.get('uncertain_articles'):
-        uncertainty_article_ids.update([article_ref_id_map[article['article_ref']] for article in group_result['uncertain_articles']])
-                
-    logger.info(f"Event grouping completed. {len(event_groups)} event groups, {len(group_result.get('discarded_articles',[]))} non-event articles, {len(uncertainty_article_ids)} uncertain articles.")
-    
-    updated_event_ids = set()
-    new_event_ids = set()
-    
-    # Event resolution, resolve events from articles with similar content and same batch articles
+        state.groups.append({**event_group, "article_ids": article_ids})
+
+    state.uncertain_ids.update(refs.ids([a["article_ref"] for a in result.get("uncertain_articles") or []],
+                                        logger, "article"))
+    logger.info(f"Event grouping completed. {len(state.groups)} event groups, {len(state.discarded_ids)} "
+                f"non-event articles, {len(state.uncertain_ids)} uncertain articles.")
+
+
+def resolve(state: PipelineState, steps: PipelineSteps, background_tasks: Optional[BackgroundTasks],
+            logger: Logger) -> None:
+    """Stage 4: attach each group to an existing event or create a new one. Sequential on purpose: each group
+    sees the events created for the groups before it (`same_batch_event_ids`)."""
     logger.info("Starting event resolution...")
-    for event_group in tqdm(event_groups, desc="Event Resolution"):
-        grouped_artilce_ids = event_group['article_ids']
-
-        # get similar articles for the group articles
+    article_refs, event_refs = state.article_refs, state.event_refs
+    for event_group in tqdm(state.groups, desc="Event Resolution"):
         similar_article_ids = set()
-        for article_id in event_group['article_ids']:
-            similar_article_ids.update(ARTICLES_DICT[article_id].similar_article_ids)
-        
-        # get event_ids from similar articles
+        for article_id in event_group["article_ids"]:
+            similar_article_ids.update(state.articles[article_id].similar_article_ids)
         similar_event_ids = set()
-        for similar_article_id in similar_article_ids:
-            similar_article = ARTICLES_DICT.get(similar_article_id)
-            if similar_article:
-                similar_event_ids.update(similar_article.event_ids)
-        
-        # TODO: implement method to avoid exceed the context length limit of LLM, e.g. split the articles into multiple batches and process them separately
-        
-        # event resolution
-        resolution_result = event_resolution(
-            grouped_article_ids=grouped_artilce_ids,
+        for similar_id in similar_article_ids:
+            if similar_id in state.articles:
+                similar_event_ids.update(state.articles[similar_id].event_ids)
+
+        result = event_resolution(
+            grouped_article_ids=event_group["article_ids"],
             similar_article_event_ids=similar_event_ids,
-            same_batch_event_ids=same_batch_event_ids,
-            articles_dict=ARTICLES_DICT,
-            events_dict=EVENTS_DICT,
-            agent_model_name=settings.EVENT_RESOLUTION_AGENT_MODEL,
-            agent_model_source=settings.EVENT_RESOLUTION_AGENT_SOURCE,
-            agent_api_key=settings.event_resolution_api_key.get_secret_value(),
-            agent_prompt_version=settings.EVENT_RESOLUTION_AGENT_PROMPT_VERSION,
-            agent_max_retries=settings.AGENT_MAX_RETRIES,
-            agent_temperature=settings.AGENT_TEMPERATURE,
+            same_batch_event_ids=state.same_batch_event_ids,
+            articles_dict=state.articles,
+            events_dict=state.events,
+            article_refs=article_refs,
+            event_refs=event_refs,
+            step=steps.resolution,
+            group_ref=event_group["group_ref"],
             background_tasks=background_tasks,
-            judger_model_name=settings.EVENT_RESOLUTION_JUDGER_MODEL,
-            judger_model_source=settings.EVENT_RESOLUTION_JUDGER_SOURCE,
-            judger_api_key=settings.event_resolution_judger_api_key.get_secret_value(),
-            judger_prompt_version=settings.EVENT_RESOLUTION_JUDGER_PROMPT_VERSION,
-            judger_max_retries=settings.JUDGER_MAX_RETRIES,
-            judger_temperature=settings.JUDGER_TEMPERATURE,
-            logger=logger
-        )
-        
-        # update events_dict with new article_ids from match_candidate
-        if resolution_result["match_candidate"]:
-            for match in resolution_result["match_candidate"]:
-                event_ref = match["event_ref"]
-                event_id = event_ref_id_map.get(event_ref)
-                if event_id:
-                    updated_event_ids.add(event_id)
-                    EVENTS_DICT[event_id].new_article_ids.update([article_ref_id_map[ref] for ref in match["article_refs"]])
-                    
-        # update events_dict with new article_ids from create_new
-        if resolution_result["create_new"]:
-            for new_event in resolution_result["create_new"]:
-                new_event_id = f"new_event_{len(new_event_ids) + 1}"
-                new_event_ids.add(new_event_id)
-                
-                EVENTS_DICT[new_event_id] = Event(**{
-                    "title": new_event["event_title"],
-                    "article_ids": set([article_ref_id_map[ref] for ref in new_event["article_refs"]]),
-                    "new_article_ids": set( [article_ref_id_map[ref] for ref in new_event["article_refs"]] ),
-                    "ref_id": new_event_id
-                })
-                
-                event_ref_id_map[new_event_id] = new_event_id
-                
-                # add new_event_id to same_batch_event_ids to prevent creating same event for other groups in the same batch
-                same_batch_event_ids.add(new_event_id)
-        
-        # update uncertainty_article_ids with new uncertain articles
-        if resolution_result["uncertain_articles"]:
-            uncertainty_article_ids.update([article_ref_id_map[article["article_ref"]] for article in resolution_result["uncertain_articles"]])
-            
-    # resolve uncertainty articles, if any
-    # if uncertainty_article_ids:
-    #     for article_id in uncertainty_article_ids:
-    # TODO: implement uncertainty article resolution logic here
-            
-            
-            
-    # Event Summary Agent
-    logger.info("Starting event summary...")
-    for event_id in tqdm(updated_event_ids| new_event_ids, desc="Event Summary"):
-        event_summary(
-            event_id=event_id,
-            event_dict=EVENTS_DICT,
-            articles_dict=ARTICLES_DICT,
-            agent_model_name=settings.EVENT_SUMMARY_AGENT_MODEL,
-            agent_model_source=settings.EVENT_SUMMARY_AGENT_SOURCE,
-            agent_api_key=settings.event_summary_api_key.get_secret_value(),
-            agent_prompt_version=settings.EVENT_SUMMARY_AGENT_PROMPT_VERSION,
-            max_output_tokens=settings.EVENT_SUMMARY_MAX_OUTPUT_TOKENS,
-            agent_max_retries=settings.AGENT_MAX_RETRIES,
-            agent_temperature=settings.AGENT_TEMPERATURE,
-            background_tasks=background_tasks,
-            tokenizer=tokenizer,
-            judger_model_name=settings.EVENT_SUMMARY_JUDGER_MODEL,
-            judger_model_source=settings.EVENT_SUMMARY_JUDGER_SOURCE,
-            judger_api_key=settings.event_summary_judger_api_key.get_secret_value(),
-            judger_prompt_version=settings.EVENT_SUMMARY_JUDGER_PROMPT_VERSION,
-            judger_max_retries=settings.JUDGER_MAX_RETRIES,
-            judger_temperature=settings.JUDGER_TEMPERATURE,
-            embedding_model=embedding_model,
-            logger=logger
+            logger=logger,
         )
 
-    logger.info("Event summary completed.")
-    
-    # Match keywords to events
-    logger.info("Starting keyword matching to events...")
-    for event_id in tqdm(updated_event_ids| new_event_ids, desc="Keyword Matching"):
-        match_keywords_to_event(
-            event_id=event_id,
-            event_dict=EVENTS_DICT,
-            keywords_dict=KEYWORDS_DICT,
-            agent_model_name=settings.EVENT_KEYWORD_MATCHING_AGENT_MODEL,
-            agent_model_source=settings.EVENT_KEYWORD_MATCHING_AGENT_SOURCE,
-            agent_api_key=settings.event_keyword_matching_api_key.get_secret_value(),
-            agent_prompt_version=settings.EVENT_KEYWORD_MATCHING_AGENT_PROMPT_VERSION,
-            agent_max_retries=settings.AGENT_MAX_RETRIES,
-            agent_temperature=settings.AGENT_TEMPERATURE,
-            background_tasks=background_tasks,
-            judger_model_name=settings.EVENT_KEYWORD_MATCHING_JUDGER_MODEL,
-            judger_model_source=settings.EVENT_KEYWORD_MATCHING_JUDGER_SOURCE,
-            judger_api_key=settings.event_keyword_matching_judger_api_key.get_secret_value(),
-            judger_prompt_version=settings.EVENT_KEYWORD_MATCHING_JUDGER_PROMPT_VERSION,
-            judger_max_retries=settings.JUDGER_MAX_RETRIES,
-            judger_temperature=settings.JUDGER_TEMPERATURE,
-            logger=logger
-        )
-    logger.info("Keyword matching to events completed.")
-    
-    # Return event
-    event_output : list[Event] = []
-    for event_id in existed_event_ids | updated_event_ids| new_event_ids:
-        event = EVENTS_DICT.get(event_id)
-        if event:
-            if (
-                event.id is not None
-                and event.title
-                and event.summary is not None
-                and event.published_at_range is not None
-                and event.importance_score is not None
-            ):
-                event_output.append(event)
-            else:
-                if logger:
-                    logger.error(f"Event with ID {event_id} is missing required attributes.")
-                    if event.id is None:
-                        logger.error(f"Event with ID {event_id} has no id attribute.")
-                    if not event.title:
-                        logger.error(f"Event with ID {event_id} has no title attribute.")
-                    if not event.summary:
-                        logger.error(f"Event with ID {event_id} has no summary attribute.")
-                    if event.published_at_range is None:
-                        logger.error(f"Event with ID {event_id} has no published_at_range attribute.")
-                    if event.importance_score is None:
-                        logger.error(f"Event with ID {event_id} has no importance_score attribute.")
+        for match in result["match_candidate"]:
+            event_id = event_refs.id(match["event_ref"])
+            if event_id is None:
+                logger.warning(f"LLM returned unknown event ref {match['event_ref']!r}; ignoring the match.")
+                continue
+            article_ids = article_refs.ids(match["article_refs"], logger, "article")
+            if article_ids:
+                state.updated_event_ids.add(event_id)
+                state.events[event_id].new_article_ids.update(article_ids)
 
+        for new_event in result["create_new"]:
+            article_ids = article_refs.ids(new_event["article_refs"], logger, "article")
+            if not article_ids:
+                continue
+            _new_event(state, new_event["event_title"], article_ids)
+
+        state.uncertain_ids.update(article_refs.ids([a["article_ref"] for a in result["uncertain_articles"]],
+                                                    logger, "article"))
+
+
+def _new_event(state: PipelineState, title: str, article_ids: list[UUID]) -> None:
+    new_event_id = f"new_event_{len(state.new_event_ids) + 1}"
+    state.new_event_ids.add(new_event_id)
+    state.events[new_event_id] = Event(title=title, article_ids=set(article_ids), new_article_ids=set(article_ids))
+    state.event_refs.add(new_event_id, ref=new_event_id)  # the resolution prompts name these new_event_<n>
+    state.same_batch_event_ids.add(new_event_id)  # later groups may join this event instead of creating it again
+
+
+def resolve_uncertain(state: PipelineState, steps: PipelineSteps, enabled: bool,
+                      background_tasks: Optional[BackgroundTasks], db: Database, logger: Logger) -> None:
+    """Stage 4b: review the text of articles left uncertain, instead of dropping them."""
+    placed = {i for e in state.events.values() for i in e.new_article_ids}
+    pending = sorted((i for i in state.uncertain_ids
+                      if i not in state.discarded_ids and i not in placed and not state.articles[i].event_ids),
+                     key=str)
+    if not pending:
+        return
+    if not enabled:
+        logger.info(f"{len(pending)} uncertain articles left out (UNCERTAIN_RESOLUTION_ENABLED is off).")
+        return
+
+    similar_event_ids = set()
+    for article_id in pending:
+        for similar_id in state.articles[article_id].similar_article_ids:
+            if similar_id in state.articles:
+                similar_event_ids.update(state.articles[similar_id].event_ids)
+
+    article_refs, event_refs = state.article_refs, state.event_refs
+    still, discarded = 0, []
+    for index, start in enumerate(range(0, len(pending), ARTICLES_PER_CALL), start=1):
+        batch = pending[start:start + ARTICLES_PER_CALL]
+        # Rebuilt per call: events created by the previous call are candidates for this one.
+        candidates = sorted(state.same_batch_event_ids | similar_event_ids, key=str)
+        result = resolve_uncertain_articles(batch, candidates, state.articles, state.events, article_refs,
+                                            event_refs, steps.uncertain, score_ref=f"U{index}",
+                                            background_tasks=background_tasks, logger=logger)
+        for match in result["match_candidate"]:
+            event_id = event_refs.id(match["event_ref"])
+            if event_id is None or event_id not in candidates:  # only events offered in this call
+                logger.warning(f"LLM returned unknown event ref {match['event_ref']!r}; ignoring the match.")
+                continue
+            article_ids = [i for i in article_refs.ids(match["article_refs"], logger, "article") if i in batch]
+            if article_ids:
+                state.updated_event_ids.add(event_id)
+                state.events[event_id].new_article_ids.update(article_ids)
+        for new_event in result["create_new"]:
+            article_ids = [i for i in article_refs.ids(new_event["article_refs"], logger, "article") if i in batch]
+            if article_ids:
+                _new_event(state, new_event["event_title"], article_ids)
+        for verdict in result["non_event_articles"]:
+            for article_id in article_refs.ids([verdict["article_ref"]], logger, "article"):
+                if article_id in batch:
+                    article = state.articles[article_id]
+                    article.discarded, article.discarded_reason = True, verdict["reason"]
+                    state.discarded_ids.add(article_id)
+                    discarded.append(article)
+        still += len(result["still_uncertain"])
+    if discarded:
+        with db.connection() as conn:
+            mark_articles_discarded(conn, discarded, logger=logger)
+    logger.info(f"Uncertain articles: {len(pending)} reviewed, {len(discarded)} not events, {still} still uncertain "
+                f"(left out).")
+
+
+def process_events(state: PipelineState, steps: PipelineSteps, tokenizer: TokenizerWrapper,
+                   embedding_model: Optional[HuggingFaceEmbeddings], background_tasks: Optional[BackgroundTasks],
+                   db: Database, concurrency: int, logger: Logger) -> None:
+    """Stages 5 and 6 for each new or updated event: summarize and store it, then match its keywords.
+
+    Up to `concurrency` events run at once, each on its own connections (Phase 3 model). A failed event is
+    logged with the trace id and left out of the response; the other events go on."""
+    logger.info(f"Summarizing and tagging {len(state.changed_event_ids)} events, {concurrency} at a time...")
+    trace_id = get_client().get_current_trace_id()
+
+    def process(event_id: EventKey) -> None:
+        event_ref = state.event_refs.ref(event_id)
+        try:
+            event_summary(event_id=event_id, event_dict=state.events, articles_dict=state.articles,
+                          event_ref=event_ref, step=steps.summary, db=db, background_tasks=background_tasks,
+                          tokenizer=tokenizer, embedding_model=embedding_model, logger=logger)
+            match_keywords_to_event(event_id=event_id, event_dict=state.events, keywords_dict=state.keywords,
+                                    event_ref=event_ref, step=steps.keywords, db=db,
+                                    background_tasks=background_tasks, logger=logger)
+        except Exception as e:
+            state.failed_event_ids.add(event_id)
+            state.failed_events.append({"title": state.events[event_id].title, "error": f"{type(e).__name__}: {e}"})
+            logger.exception(f"Event {event_ref} failed (trace {trace_id}); it is left out of the response.")
+
+    with ThreadPoolExecutor(max_workers=max(1, concurrency), thread_name_prefix="event") as pool:
+        # Each task runs in its own copy of the context, so its Langfuse spans join this build's trace.
+        futures = [pool.submit(contextvars.copy_context().run, process, event_id)
+                   for event_id in sorted(state.changed_event_ids, key=str)]
+        for _ in tqdm(as_completed(futures), total=len(futures), desc="Event summary + keywords"):
+            pass
+    logger.info(f"Event summary and keyword matching completed; {len(state.failed_event_ids)} events failed.")
+
+
+def output(state: PipelineState, logger: Logger) -> list[Event]:
+    """The stored, summarized events this run touched (including existing events of the new articles)."""
+    events = []
+    for event_id in state.existing_event_ids | state.changed_event_ids:
+        if event_id in state.failed_event_ids:
+            continue
+        event = state.events.get(event_id)
+        if event is None:
+            logger.error(f"Event with ID {event_id} not found.")
+            continue
+        missing = [name for name, ok in (
+            ("id", event.id is not None), ("title", bool(event.title)), ("summary", event.summary is not None),
+            ("published_at_range", event.published_at_range is not None),
+            ("importance_score", event.importance_score is not None),
+        ) if not ok]
+        if missing:
+            logger.error(f"Event {event_id} is left out of the response; missing: {', '.join(missing)}.")
         else:
-            if logger:
-                logger.error(f"Event with ID {event_id} not found in EVENTS_DICT.")
-    
-    if logger:
-        logger.info(f"Pipeline completed. {len(event_output)} events generated.")
-    
-    return event_output
-    
-        
+            events.append(event)
+    return events
 
-    
 
+@dataclass
+class BuildResult:
+    events: list[Event]
+    failed_events: list[dict]  # events left out of `events` because their summary or keyword step failed
+
+
+def article_event_pipeline(*args, **kwargs) -> list[Event]:
+    """The build behind POST /v1/events:build: the stored, summarized events (see `build`)."""
+    return build(*args, **kwargs).events
+
+
+def build(
+    settings: Settings,
+    query_list: list[str],
+    time_range: Literal["pd", "pw", "pm", "py"],
+    language: str,
+    background_tasks: Optional[BackgroundTasks] = None,
+    tokenizer: Optional[TokenizerWrapper] = None,
+    embedding_model: Optional[HuggingFaceEmbeddings] = None,
+    logger: Optional[Logger] = None,
+    db: Optional[Database] = None,
+) -> BuildResult:
+    """Run one build. `db` is the API's connection pool; without one, each unit of work opens a connection."""
+    if logger is None:
+        logger = get_logger(__name__, log_level=settings.LOG_LEVEL)
+    logger.info("Pipeline started.")
+
+    steps = PipelineSteps.from_settings(settings)
+    if not tokenizer:
+        tokenizer = TokenizerWrapper(settings.EVENT_SUMMARY_AGENT_MODEL, settings.EVENT_SUMMARY_AGENT_SOURCE, logger)
+    state = PipelineState()
+    db = db or DirectDatabase()
+
+    collect(state, settings, query_list, time_range, language, embedding_model, db, logger)
+    if not state.to_process_ids:
+        logger.warning("No articles retrieved from the search API.")
+        return BuildResult(events=[], failed_events=[])
+    load_context(state, db, logger)
+    group(state, steps, background_tasks, db, logger)
+    resolve(state, steps, background_tasks, logger)
+    resolve_uncertain(state, steps, settings.UNCERTAIN_RESOLUTION_ENABLED, background_tasks, db, logger)
+    process_events(state, steps, tokenizer, embedding_model, background_tasks, db, settings.EVENT_CONCURRENCY, logger)
+
+    events = output(state, logger)
+    logger.info(f"Pipeline completed. {len(events)} events generated.")
+    return BuildResult(events=events, failed_events=list(state.failed_events))

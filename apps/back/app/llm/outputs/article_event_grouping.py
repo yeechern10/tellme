@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, model_validator
-from typing import List, Literal, Optional
+from typing import List, Literal
 
 class EventGroup(BaseModel):
     group_ref: str = Field(description="Unique temporary identifier for the event group, e.g. 'G_1', 'G_2', ...")
@@ -42,41 +42,3 @@ class EventGroupingAgentResult(BaseModel):
         if not (self.event_groups or self.non_event_articles or self.uncertain_articles):
             raise ValueError("model returned an empty result; likely failed to process input")
         return self
-
-
-class EventGroupingJudgerResult(BaseModel):
-    grouping_precision: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    grouping_recall: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    separation_quality: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    title_fidelity: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    evidence_fidelity: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    screening_quality: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    uncertain_appropriateness: float = Field(ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    summary: Optional[str] = Field(default='null', description="One or two sentences on the most important issue, if any.")
-    
-    overall_score: Optional[float] = Field(default=None, ge=0.0, le=1.0, description="Overall score between 0.0 and 1.0.")
-    
-    @model_validator(mode='after')
-    def compute_overall_score(cls, values):
-        # Compute the overall score as the average of all dimension scores
-        dimension_scores = [
-            values.get('grouping_precision'),
-            values.get('grouping_recall'),
-            values.get('separation_quality'),
-            values.get('title_fidelity'),
-            values.get('evidence_fidelity'),
-            values.get('screening_quality'),
-            values.get('uncertain_appropriateness')
-        ]
-        
-        # Filter out None values in case any dimension score is missing
-        valid_scores = [score for score in dimension_scores if score is not None]
-        
-        if valid_scores:
-            overall_score = sum(valid_scores) / len(valid_scores)
-        else:
-            overall_score = None
-        
-        values['overall_score'] = overall_score
-        return values
-    

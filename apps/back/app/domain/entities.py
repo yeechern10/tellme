@@ -1,12 +1,16 @@
 from typing import Literal, Optional, List, Any, Annotated
 from uuid import UUID
-from pydantic import BaseModel, Field, ConfigDict, field_validator, BeforeValidator
+from pydantic import Field, ConfigDict, BeforeValidator
 from pydantic.dataclasses import dataclass
 from datetime import datetime
 import json
 
 # This function is used to parse the embedding field from a string to a list of floats. It is used in the Pydantic models to ensure that the embedding field is always a list of floats, even if it is stored as a string in the database.
 def _parse_embedding(v: Any) -> Any:
+    if hasattr(v, "to_list"):  # pgvector.Vector from the pgvector adapter
+        return v.to_list()
+    if hasattr(v, "tolist"):  # numpy array
+        return v.tolist()
     if isinstance(v, str):
         try:
             return json.loads(v)
@@ -27,8 +31,8 @@ class Keyword:
     source_id: Optional[str] = Field(None, description="The source ID of the keyword")
     definition: Optional[str] = Field(None, description="The definition of the keyword")
     parent_id: Optional[UUID] = Field(None, description="The parent UUID of the keyword")
-    synonyms: list[str] = Field(default_factory=list, description="The synonyms of the keyword")
-    type: Optional[Literal["iptc_media_topic", "location", "custom"]] = Field(None, description="The type of the keyword")
+    synonyms: Annotated[list[str], BeforeValidator(lambda v: [] if v is None else v)] = Field(default_factory=list, description="The synonyms of the keyword")
+    keyword_type: Optional[Literal["iptc_media_topic", "location", "custom"]] = Field(None, description="The type of the keyword")
     embedding: Optional[Embedding] = Field(None, description="The embedding of the keyword")
     path: Optional[str] = Field(None, description="The hierarchical path of the keyword in ltree format")
     created_at: Optional[datetime] = Field(None, description="The creation timestamp of the keyword")
@@ -37,7 +41,6 @@ class Keyword:
     parent_source_id: Optional[str] = Field(None, description="The parent source ID of the keyword")
     children: set[UUID] = Field(default_factory=set, description="The children UUIDs of the keyword")
     children_source_ids: Optional[list[str]] = Field(None, description="The children source IDs of the keyword")
-    ref_id: Optional[str] = Field(None, description="The reference ID of the keyword, e.g. 'K_1', 'K_2'")
     path_str: Optional[str] = Field(None, description="The hierarchical path of the keyword in human-readable format, e.g. 'Parent > Child > Subchild'")
     
 @dataclass(slots=True, config=ConfigDict(extra="ignore"))  # Ignore extra fields not defined in the model
@@ -63,7 +66,6 @@ class Article:
     event_ids: set[UUID] = Field(default_factory=set, description="The UUIDs of the events associated with the article")
     discarded: bool = Field(False, description="Whether the article has been discarded during event detection")
     discarded_reason: Optional[str] = Field(None, description="The reason why the article was discarded during event detection")
-    ref_id: Optional[str] = Field(None, description="The reference ID of the article, e.g. 'A_1', 'A_2'")
     similar_article_ids: set[UUID] = Field(default_factory=set, description="The UUIDs of the similar articles associated with the article")
 
 
@@ -85,7 +87,6 @@ class Event:
     embedded: bool = Field(False, description="Whether the event has been embedded")
     article_ids: set[UUID] = Field(default_factory=set, description="The UUIDs of the articles associated with the event")
     articles: dict[UUID, Article] = Field(default_factory=dict, description="The articles associated with the event")
-    ref_id: Optional[str] = Field(None, description="The reference ID of the event, e.g. 'E_1', 'E_2'")
     new_article_ids: set[UUID] = Field(default_factory=set, description="The UUIDs of the new articles assigned to the event")
     keywords: dict[UUID, tuple[Keyword, float]] = Field(default_factory=dict, description="The keywords associated with the event and their relevance scores")
     

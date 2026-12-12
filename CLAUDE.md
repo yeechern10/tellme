@@ -17,9 +17,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 TellMe is a news-event digest system. It searches the web for news on a list of queries, clusters the articles into real-world "events" with a chain of LLM agents, stores everything in Postgres (pgvector + ltree), and returns summarized events tagged with IPTC media-topic keywords. An Airflow DAG calls the API daily and emails the result.
 
-The real code is under `apps/`. Root `main.py`, `docs/`, `infra/`, `packages/` are placeholders. `apps/web/gradio-ui` is an empty scaffold.
+The real code is under `apps/`. Root `main.py`, `docs/`, `infra/`, `packages/` are placeholders. 
 
 - `apps/back`: FastAPI backend, a uv project (Python >= 3.13, package name `tellme`, import root `app`)
+- `apps/web/gradio-ui`: Gradio UI, its own uv project (package `gradio_ui`); talks to the backend API only
 - `apps/dags`: standalone Airflow 3 stack (`build_events_daily.py` + its own docker-compose)
 - `scripts/generate_iptc_synonyms.py`: one-off generator for `apps/back/data/iptc_media_topics_with_synonyms.json`
 
@@ -30,20 +31,44 @@ Run these from `apps/back`:
 ```sh
 uv sync                                   # install deps
 uv run tellme                             # dev server on :8000 with reload (app.main:main)
-uv run init-keywords                      # create and seed the keywords table (IPTC topics + embeddings)
-uv run test-event-api --num 20            # smoke test: POSTs random leaf keywords to a running server
-docker compose up -d                      # pgvector Postgres (runs sql/init.sql on first start) + API container
+uv run migrate                            # apply pending sql/migrations/*.sql (--status to list)
+uv run init-keywords                      # sync the keywords table with the IPTC topics file (idempotent; embeds only new or changed topics)
+uv run ruff check app tests tools         # lint
+uv run pytest                             # all tests; DB tests start pgvector via testcontainers (needs Docker)
+uv run pytest tests/unit                  # fast tests only, no Docker
+uv run pytest tests/pipeline/test_pipeline_characterization.py::test_second_run_attaches_new_article_to_existing_event
+uv run baseline record|run|compare ...    # reproducible quality/latency baseline; compare = before/after table
+uv run test-event-api --num 20            # smoke test: POSTs random leaf keywords to a running server (--job: via the job API)
+docker compose up -d                      # pgvector Postgres (init.sql + optional API user on first start) + API container
+docker compose run --rm admin migrate     # migrations / init-keywords in the container, as the admin user
 ```
 
-Airflow, from `apps/dags`: `docker compose up -d`. The UI is at 127.0.0.1:8080. It reaches the API at `host.docker.internal:8000`.
+UI, from `apps/web/gradio-ui`: `uv run gradio-ui` serves 127.0.0.1:7860 against `TELLME_API_URL` (default `http://localhost:8000`; port via `GRADIO_SERVER_PORT`). The Build tab (first) starts a job and polls it every 3 s; the Events tab browses events already stored (date range, IPTC keyword with its subtree, minimum importance, detail view; no web search or LLM calls). Its tests (`uv run pytest`) fake the API with an httpx `MockTransport`.
 
-First-run order: `docker compose up -d` (Postgres) → `uv run init-keywords` (keyword matching needs the seeded table) → `uv run tellme`. A pipeline run also needs the configured LLM endpoints (e.g. a local Ollama for judgers) and Langfuse to be reachable.
+Airflow, from `apps/dags`: `docker compose up -d` (needs `apps/dags/.env` with the Fernet, JWT and API secrets; see `.env.example`). The UI is at 127.0.0.1:8080. It reaches the API at `host.docker.internal:8000`.
 
-There is no unit test suite, linter config, or CI. `test/` only has the HTTP smoke script and notebooks. The smallest end-to-end check is `uv run test-event-api --num 1`, or one request by hand:
+**Containers** (`apps/back/docker/`): the image installs dependencies at build time (`uv sync --frozen --no-dev`, CPU-only torch on Linux via `[tool.uv.sources]`), runs as a non-root user, and starts uvicorn without reload. Compose reads `apps/back/.env` and overrides only the container networking: `POSTGRES_HOST=postgres`, `OLLAMA_HOST` and `LANGFUSE_BASE_URL` pointing at `host.docker.internal` (change with `DOCKER_OLLAMA_HOST` / `DOCKER_LANGFUSE_BASE_URL`). The model cache is the `tellme-hf-cache` volume. With `APP_DB_USER` and `APP_DB_PASSWORD` set, a new Postgres volume gets an API user that cannot change the schema (`sql/roles/app_user.sql`; run it by hand for an existing database) and the API connects as it; migrations then run as the admin user (`docker compose run --rm admin ...`).
+
+First-run order: `docker compose up -d` (Postgres) → `uv run migrate` (the API refuses to start while a migration is pending) → `uv run init-keywords` (keyword matching needs the seeded table) → `uv run tellme`. A pipeline run also needs the configured LLM endpoints (e.g. a local Ollama for judgers) and Langfuse to be reachable.
+
+**Tests** (`apps/back/tests/`, CI in `.github/workflows/backend-ci.yml`):
+- `unit/`: no network, no DB. Includes the hard-constraint guards: `test_prompt_versions.py` fails if an existing prompt file changes (new version files must be added to `unit/prompt_hashes.json`), and `test_config.py` checks the settings fallbacks.
+- `db/`, `pipeline/`: a fresh pgvector database per test (`tests/db_fixtures.py`, built from `init.sql` + migrations). `pipeline/fakes.py` fakes search, fetch, embeddings, tokenizer and LLMs at the seams the pipeline imports (`get_llm_client` is patched in each step module). The fake LLM answers from the real prompt input and records every message.
+- Markers: `characterization` records current behaviour that refactors must keep (never a known bug); `target` describes corrected behaviour and is written failing before the fix; `db` needs Docker.
+
+The smallest end-to-end check against a running server is `uv run test-event-api --num 1`, or one request by hand:
 
 ```sh
 curl -X POST http://localhost:8000/v1/events:build -H "Content-Type: application/json" \
   -d '{"query_list": ["central bank interest rates"], "time_range": "pd", "language": "en"}'
+```
+
+The same build as a job (returns a `job_id` at once; poll until `status` is `succeeded` or `failed`):
+
+```sh
+curl -X POST http://localhost:8000/v1/jobs -H "Content-Type: application/json" \
+  -d '{"query_list": ["central bank interest rates"], "time_range": "pd", "language": "en"}'
+curl http://localhost:8000/v1/jobs/<job_id>
 ```
 
 Every build calls paid search and LLM APIs and writes to the DB. Don't repeat runs casually; keep `query_list` short and `time_range` at `pd` when testing.
@@ -51,41 +76,49 @@ Every build calls paid search and LLM APIs and writes to the DB. Don't repeat ru
 ## Configuration
 
 - All settings live in `app/core/config.py` (pydantic-settings). They load from `apps/back/.env` (`app/core/paths.py:ENV_PATH`), not from the repo root.
-- Every pipeline step has an agent and a judger: `ARTICLE_EVENT_GROUPING`, `EVENT_RESOLUTION`, `EVENT_SUMMARY`, `EVENT_KEYWORD_MATCHING`. Each one's `<STEP>_<AGENT|JUDGER>_SOURCE/MODEL` falls back to the global `AGENT_*` or `JUDGER_*` (`_apply_config_fallbacks`).
+- Every pipeline step has an agent and a judger: `ARTICLE_EVENT_GROUPING`, `EVENT_RESOLUTION`, `UNCERTAIN_RESOLUTION`, `EVENT_SUMMARY`, `EVENT_KEYWORD_MATCHING` (`Settings.STEP_PREFIXES`). Each one's `<STEP>_<AGENT|JUDGER>_SOURCE/MODEL` falls back to the global `AGENT_*` or `JUDGER_*` (`_apply_config_fallbacks`).
 - Supported sources are `ollama`, `deepseek`, and `openai` (`app/packages/get_llm_client.py`). API keys are resolved per source by `Settings._get_api_key`. To add a provider, change both places.
-- `SEARCH_API` is `brave` or `serper` and takes the matching `*_API_KEY`.
-- Langfuse keys are needed for tracing. Startup fails if the chat agent's key resolves to `None`.
+- `SEARCH_API` must be `brave` (the only implemented search; `serper` is rejected at load) with `BRAVE_SEARCH_API_KEY`.
+- Startup fails if any key the configured search or step sources need is unset (`Settings.missing_required_keys`). Langfuse keys are needed for tracing.
 
 ## Architecture
 
-**Request flow:** `POST /v1/events:build` (`app/api/v1/events.py`, body `EventRequest`: `query_list`, `time_range` of pd/pw/pm/py, `language`) calls `app/core/pipeline.py:article_event_pipeline`. The call is synchronous and runs for a long time; the DAG allows a 900 s timeout. The embedding model (`BAAI/bge-m3`) and the tokenizer are loaded once in the FastAPI lifespan and passed in through `request.app.state`.
+**Request flow:** `POST /v1/events:build` (`app/api/v1/events.py`, body `EventRequest`: `query_list`, `time_range` of pd/pw/pm/py, `language`) calls `app/core/pipeline.py:article_event_pipeline`. The call is synchronous and runs for a long time; the DAG allows a 900 s timeout. `build_events` is a plain `def`, so FastAPI runs it in its threadpool and other requests (`/health`) are served during a build. The embedding model (`BAAI/bge-m3`) and the tokenizer are loaded once in the FastAPI lifespan and passed in through `request.app.state`.
+
+**Job API** (`app/api/v1/jobs.py`, `app/core/jobs.py`): `POST /v1/jobs` takes the same `EventRequest`, stores a `build_jobs` row and returns `202 {job_id, status}` (or `200` with the active job when the same request is already queued or running). `GET /v1/jobs/{job_id}` returns `status` (queued/running/succeeded/failed), `error`, `failed_events` (events left out because a step failed) and `result` (an `EventResponse`). Jobs run `pipeline.build` on their own executor (`JOB_WORKERS`, default 1); a job is `succeeded` only once its result is stored, and its judgers are queued only after that, on a separate executor. At startup, jobs a previous process left queued or running are marked failed (not re-run) and finished jobs older than `JOB_RETENTION_DAYS` are deleted. Read endpoints for the UI: `GET /v1/events` (filters `since`, `until`, `keyword` = an IPTC `source_id` including the keywords below it, `min_importance`, `limit`, `offset`; newest first), `GET /v1/events/{id}` and `GET /v1/keywords` (the tree in depth-first order with event counts; `used=true` for keywords with events). Stored events carry their `id`; the `/v1/events:build` response shape is unchanged. The Airflow DAG still uses `/v1/events:build`.
 
 **Pipeline stages** (`article_event_pipeline`):
-1. `packages/collect_news.collect_article_pipeline`: search, dedupe, fetch full text (trafilatura, cloudscraper, selenium, playwright), embed, and persist the articles.
+1. `packages/collect_news.collect_article_pipeline`: search (queries in parallel), dedupe, store, fetch full text (cloudscraper + trafilatura; `FETCH_CONCURRENCY` pages at once, `FETCH_PER_HOST` per site, pages unfinished after `FETCH_TOTAL_TIMEOUT_SECONDS` count as failed; only timeouts, 429 and 5xx are retried), embed (`llm/embedding.embed_texts` batches texts by length, since a batch is padded to its longest text), and write back the articles.
 2. Look up DB context. For each article, find existing linked events (`db/retrieve.get_article_event`) and pgvector-similar articles (`get_similar_articles`).
-3. `llm/detect_event.group_articles_by_event`: an LLM groups the new articles into candidate events and marks non-event or uncertain articles.
-4. `event_resolution` (per group): an LLM decides whether to attach the group to an existing event (a similar-article event or one from the same batch) or create a new one.
-5. `event_summary` (per new or updated event): an LLM writes the summary and importance score, then the event and its relationships are written to the DB here.
+3. `llm/grouping.group_articles_by_event`: an LLM groups the new articles into candidate events and marks non-event or uncertain articles. Input that would not fit the agent's context (or more than 100 articles) is grouped in batches; group refs get a batch prefix (`B2_G_1`).
+4. `llm/resolution.event_resolution` (per group): an LLM decides whether to attach the group to an existing event (a similar-article event or one from the same batch) or create a new one.
+4b. `llm/uncertain.resolve_uncertain_articles`: articles grouping or resolution left uncertain are reviewed with their text (up to 8 per call, 4,000 characters each) against the run's candidate events: matched, made a new event, discarded as non-events, or left out if still uncertain. `UNCERTAIN_RESOLUTION_ENABLED=false` turns it off.
+5. `llm/summary.event_summary` (per new or updated event): an LLM writes the summary and importance score from the JSON its prompt documents (`event` with the current summary + `articles`, oldest first, split into batches by `get_contents`; each batch sees the previous batch's summary). Then the event and its relationships are written to the DB here. An event with no article text at all is not stored.
 6. `llm/match_keyword.match_keywords_to_event`: an LLM picks IPTC keywords from embedding-similar candidates.
 
-**Ref-ID indirection** (see hard constraints in `.agent/context.md`): the pipeline assigns short refs (`A_1`, `E_1`, `new_event_N`) and maps them back through `article_ref_id_map` and `event_ref_id_map`. All state is kept in in-memory dicts (`ARTICLES_DICT`, `EVENTS_DICT`, `KEYWORDS_DICT`) of domain objects from `app/domain/entities.py`. When you change agent output schemas, keep the ref fields consistent.
+Steps 5 and 6 run as one chain per event (`process_events`), `EVENT_CONCURRENCY` events at a time, each in a copy of the request's context so its Langfuse spans stay in the build's trace. An event whose chain raises is logged with the trace id and left out of the response; the others go on. Grouping and resolution stay sequential (each group sees the events created for the groups before it). The tokenizer and the embedding model are shared, so they are used behind locks.
 
-**Agent call pattern** (repeated in each step function):
-- `get_llm_client` → `get_structured_output_client` (DeepSeek is forced to `json_mode`).
-- Then `llm/invoke.invoke_with_retries`, which falls back to manual `parse_fn` parsing when auto-parsing fails.
-- Then a Langfuse `total_attempts` score.
-- Then `llm/evaluation/llm_judger.score_agent_output` is queued as a FastAPI `BackgroundTask`. Judgers return a single plain-text numeric score, parsed by `parse_single_score`, which is posted to Langfuse as `overall_score`.
+**Pipeline state and ref-ID indirection** (see hard constraints in `.agent/context.md`): `article_event_pipeline` runs the stages `collect`, `load_context`, `group`, `resolve`, `process_events` (summary + keywords per event), `output` over one `PipelineState` (dicts of domain objects from `app/domain/entities.py`, keyed by UUID; events created in the run are keyed `new_event_N`). LLMs see only short refs from `llm/refs.RefMap`: the state holds one map for articles (`A_n`) and one for events (`E_n`, and `new_event_N` for events created in the run); keyword matching builds a `K_n` map per prompt. Refs live in these maps, never on the entities. `RefMap.ids()` drops refs the model invented. When you change agent output schemas, keep the ref fields consistent.
+
+**Agent call pattern** (`llm/agent_runner.py`): each step builds its input and calls `run_agent(step, user_content, score_ref=...)`. `PipelineSteps.from_settings` builds one `AgentStep` per step (model, prompt version, temperature, retries, output schema, judger) from the settings after fallbacks. `run_agent` does:
+- the prompt `<step>_agent/<version>`, then `get_llm_client` → `get_structured_output_client` (DeepSeek is forced to `json_mode`);
+- `llm/invoke.invoke_with_retries`, which falls back to manual `parse_fn` parsing when auto-parsing fails, retries with jittered exponential backoff, and does not retry 4xx errors other than 408/429. Clients come from a cache keyed by their settings, with `LLM_TIMEOUT_SECONDS` and SDK retries off; Ollama clients ask for `OLLAMA_NUM_CTX` tokens, and the summary input budget is capped to it;
+- a Langfuse `total_attempts` score;
+- queues `llm/evaluation/llm_judger.score_agent_output` as a FastAPI `BackgroundTask`. Judgers return a single plain-text numeric score, parsed by `parse_single_score`, which is posted to Langfuse as `overall_score`.
+
+Both score ids include the step's `score_ref` (group or event ref), so each agent call gets its own scores in a trace. `run_agent(..., judge=False)` skips the judger: a summary written over several batches is judged once, on the final batch. The judger shortens the middle of the agent input when the message would not fit its context window (`fit_agent_input`); the agent output is never cut. Tests and `tools/baseline.py` patch `get_llm_client`, `get_client`, `get_structured_output_client` and `invoke_with_retries` in `app.llm.agent_runner`.
 
 Output schemas are pydantic models in `app/llm/outputs/`.
 
 **Prompts are versioned files.** They live at `app/llm/prompts/<agent_or_judger_name>/vX.Y.Z.txt`, and each directory has a `CHANGELOG.md`. `"latest"` resolves to the highest semver file, and `deprecated *.txt` names sort lowest. Prompt-version settings are checked at startup, so a missing version fails fast. Langfuse metadata records `prompt_version`, which is why existing version files are frozen (hard constraint).
 
 **Adding a pipeline step** (agent + judger) touches:
-- `app/core/config.py`: `<STEP>_AGENT_*` / `<STEP>_JUDGER_*` source, model and prompt-version fields; the step prefix in `_apply_config_fallbacks`; `_PROMPT_DIRS` entries; `*_api_key` properties and `check_required_keys`.
-- `app/llm/prompts/<step>_agent/` and `<step>_judger/`, each with `v1.0.0.txt` and `CHANGELOG.md`.
+- `app/core/config.py`: `<STEP>_AGENT_*` / `<STEP>_JUDGER_*` source, model and prompt-version fields; the step prefix in `STEP_PREFIXES` (used by `_apply_config_fallbacks` and `missing_required_keys`); `_PROMPT_DIRS` entries.
+- `app/llm/prompts/<step>_agent/` and `<step>_judger/`, each with `v1.0.0.txt` and `CHANGELOG.md`; their hashes in `tests/unit/prompt_hashes.json`.
+- Its schema name in `STEPS` and its pipeline function in `STAGES` in `tools/baseline.py`, and an answer for its schema in `tests/pipeline/fakes._respond`.
 - An output schema in `app/llm/outputs/`.
-- The step function following the agent call pattern above, passing `judger_name="<step>_judger"` to the background `score_agent_output` task, and wiring it into `article_event_pipeline`.
+- An `AgentStep` in `PipelineSteps.from_settings` (`app/llm/agent_runner.py`), a step module in `app/llm/` that builds the input and calls `run_agent`, and the call in `article_event_pipeline`.
 
-**Database:** the schema is in `apps/back/sql/init.sql` and uses the pgvector and ltree extensions. Keywords are an IPTC topic tree stored as an ltree `path`. Connections are made with `db/connect_db.connect_to_postgres()` (plain psycopg; it returns `None` on failure). The insert, update and retrieve helpers in `app/db/` take a cursor.
+**Database:** the schema is in `apps/back/sql/init.sql` and uses the pgvector and ltree extensions. Keywords are an IPTC topic tree stored as an ltree `path`. Schema changes go in `sql/migrations/` (see Commands). Connections come from `app/db/connect_db.py`: the API opens one `psycopg_pool.ConnectionPool` in the lifespan (`app.state.db`, size `DB_POOL_MAX_SIZE`) and passes it to the pipeline as `db`; CLI tools and tests use `DirectDatabase` (a fresh connection per unit of work). Each unit of work (storing the collected articles, loading context, marking discarded articles, each event's summary write, each event's keyword write) takes its own connection with `db.connection()` and commits or rolls back on its own; connections are never shared between threads. The pgvector adapter is registered on every connection. Read helpers in `db/retrieve.py` are batched (`= ANY(%s)`) and skip article text and embeddings for context-only articles; the similar-article search passes the query vector as a parameter so the HNSW index is used. The insert, update and retrieve helpers in `app/db/` take a cursor or connection and raise on DB errors; insert helpers are upserts (`ON CONFLICT`) wrapped in `connection.transaction()`, which is a savepoint inside the caller's transaction, so one failed write does not abort the rest.
 
 **Logging:** `packages/logger.get_logger(name)` writes to the console and to `apps/back/logs/<name>.log`.

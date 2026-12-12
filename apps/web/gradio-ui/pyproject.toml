@@ -1,7 +1,7 @@
 [project]
 name = "gradio-ui"
 version = "0.1.0"
-description = "Add your description here"
+description = "TellMe UI: browse stored news events and start builds through the TellMe API"
 readme = "README.md"
 authors = [
     { name = "yeeislazy", email = "yeechern10@outlook.com" }
@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "gradio>=6.32.0",
+    "httpx>=0.29.0",
 ]
 
 [project.scripts]
@@ -17,3 +18,20 @@ gradio-ui = "gradio_ui:main"
 [build-system]
 requires = ["uv_build>=0.12.21,<0.13.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

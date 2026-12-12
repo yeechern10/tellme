@@ -6,8 +6,14 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from .core.config import settings
 from .packages import get_logger
 from .api.v1 import api_router
-from .packages.observability import get_langfuse_client
-from .llm.detect_event import TokenizerWrapper
+from langfuse import get_client
+
+from .packages.observability import init_langfuse
+from .db.connect_db import open_pool
+from .db.migrate import pending_migrations
+from .core.jobs import JobRunner, JobStore
+from .core.pipeline import build
+from .llm.tokenizer import TokenizerWrapper
 
 logger = get_logger(__name__)
 
@@ -21,9 +27,13 @@ async def lifespan(app: FastAPI):
         logger.error("CHAT_AGENT_API_KEY is not set. Please set it in the environment variables.")
         raise HTTPException(status_code=500, detail="CHAT_AGENT_API_KEY is not set.")
     
+    missing = settings.missing_required_keys()
+    if missing:
+        raise RuntimeError(f"Missing required settings in apps/back/.env: {', '.join(missing)}")
+
     logger.info("All required API keys are set. Initializing Langfuse...")
 
-    langfuse_client = get_langfuse_client()
+    init_langfuse()  # registers the global client that get_client() returns
     
     logger.info("Langfuse client initialized. Loading HuggingFace embedding model...")
     
@@ -43,9 +53,32 @@ async def lifespan(app: FastAPI):
         logger=logger
     )
 
+    app.state.db = open_pool(settings)
+    logger.info("Database pool opened.")
+    with app.state.db.connection() as conn:
+        pending = [path.stem for path in pending_migrations(conn, read_only=True)]
+    if pending:
+        app.state.db.close()
+        raise RuntimeError(f"Database migrations not applied: {', '.join(pending)}. Run `uv run migrate` first.")
+
+    store = JobStore(app.state.db)
+    interrupted, deleted = store.recover(), store.cleanup(settings.JOB_RETENTION_DAYS)
+    logger.info(f"Jobs: {interrupted} interrupted by the last shutdown marked failed; {deleted} old jobs deleted.")
+    job_logger = get_logger("build_jobs", log_level=settings.LOG_LEVEL)
+
+    def run_build(request, judger_tasks):
+        return build(settings=settings, query_list=request.query_list, time_range=request.time_range,
+                     language=request.language, background_tasks=judger_tasks, tokenizer=app.state.tokenizer,
+                     embedding_model=app.state.embedding_model, logger=job_logger, db=app.state.db)
+
+    app.state.jobs = JobRunner(store, run_build, job_logger, workers=settings.JOB_WORKERS)
+
     yield
 
     logger.info("Shutting down...")
+    app.state.jobs.shutdown()  # unfinished jobs are marked failed at the next startup
+    app.state.db.close()  # waits for checked-out connections to be returned
+    get_client().flush()  # send buffered traces and scores before the process exits
 
 
 def create_app() -> FastAPI:
