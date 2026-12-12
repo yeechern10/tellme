@@ -13,7 +13,9 @@ from .db.connect_db import open_pool
 from .db.migrate import pending_migrations
 from .db.users import delete_expired_sessions
 from .chat.agent import chat_job_followup
+from .core.digest import digest_job_followup
 from .core.jobs import JobRunner, JobStore
+from .core.mailer import mailer_from_settings
 from .core.pipeline import build
 from .llm.tokenizer import TokenizerWrapper
 
@@ -75,6 +77,8 @@ async def lifespan(app: FastAPI):
     app.state.jobs = JobRunner(store, run_build, job_logger, workers=settings.JOB_WORKERS)
     app.state.jobs.on_finished.append(chat_job_followup(app.state.db, settings, app.state.embedding_model,
                                                         app.state.jobs, get_logger("chat", log_level=settings.LOG_LEVEL)))
+    app.state.jobs.on_finished.append(digest_job_followup(app.state.db, settings, lambda: mailer_from_settings(settings),
+                                                          get_logger("digest", log_level=settings.LOG_LEVEL)))
 
     yield
 

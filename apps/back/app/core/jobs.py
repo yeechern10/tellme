@@ -115,8 +115,13 @@ class JobRunner:
         self.on_finished: list[Callable[[dict], None]] = []  # called with the job row once it is terminal
 
     def submit(self, request: EventRequest, user_id: Optional[UUID] = None, source: str = "api",
-               conversation_id: Optional[UUID] = None) -> tuple[dict, bool]:
+               conversation_id: Optional[UUID] = None,
+               on_stored: Optional[Callable[[dict], None]] = None) -> tuple[dict, bool]:
+        """Store and schedule a job. `on_stored` runs with a new job before it is scheduled, so whatever it
+        records is in place before the job can finish."""
         job, created = self.store.submit(request, user_id, source=source, conversation_id=conversation_id)
+        if created and on_stored:
+            on_stored(job)
         if created:
             self.jobs.submit(self.run, job["id"], request)
         return job, created

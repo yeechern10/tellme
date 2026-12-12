@@ -21,6 +21,8 @@ x-airflow-common: &airflow-common
     TELLME_EMAIL_SMTP_SSL: "${TELLME_EMAIL_SMTP_SSL:-}"
     TELLME_EMAIL_FROM: "${TELLME_EMAIL_FROM:-}"
     TELLME_EMAIL_TO: "${TELLME_EMAIL_TO:-}"
+    TELLME_DIGEST_URL: "${TELLME_DIGEST_URL:-http://host.docker.internal:8000/v1/digests}"
+    TELLME_DIGEST_TOKEN: "${TELLME_DIGEST_TOKEN:-}"
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
 
   volumes:
