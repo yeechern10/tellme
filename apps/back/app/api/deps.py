@@ -42,6 +42,16 @@ def current_session(request: Request,
     return Session(user=user, token_hash=digest)
 
 
+def optional_user(request: Request,
+                  credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict | None:
+    """The caller when a live session token is sent, else None (never a 401): for open routes that record
+    interest signals for logged-in users."""
+    if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials:
+        return None
+    with request.app.state.db.connection() as conn:
+        return db_users.get_session_user(conn.cursor(row_factory=dict_row), token_hash(credentials.credentials))
+
+
 def current_user(session: Session = Depends(current_session)) -> dict:
     return session.user
 

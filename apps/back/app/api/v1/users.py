@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from ...core import security
 from ...db import users as db_users
 from ...db.insert_record import upsert_company
+from ...db.interests import forget_topic, learned_topics
 from ...db.retrieve import get_locations, list_feed_events
 from ...schemas import CompanyShow, FeedResponse, LocationShow, feed_event_show
 from ...core.config import Settings
@@ -248,6 +249,25 @@ def unsubscribe_company(request: Request, user_id: UUID, company_id: UUID) -> Re
     with request.app.state.db.connection() as conn:
         cursor = cursor_of(conn)
         db_users.unsubscribe_company(cursor, user_id, company_id)
+    return Response(status_code=204)
+
+
+@router.get("/users/{user_id}/interests", dependencies=OWN)
+def get_interests(request: Request, user_id: UUID, settings: Settings = Depends(get_settings)) -> dict:
+    """Pinned interests (the follows, as in /subscriptions) and learned ones with their current scores."""
+    pinned = get_subscriptions(request, user_id)
+    with request.app.state.db.connection() as conn:
+        learned = learned_topics(cursor_of(conn), user_id, settings.INTEREST_HALF_LIFE_DAYS)
+    return {"pinned": pinned, "learned": [{"type": r["topic_type"], "key": r["topic_key"], "label": r["label"],
+                                            "score": r["score"]} for r in learned]}
+
+
+@router.delete("/users/{user_id}/interests/{topic_type}/{topic_key}", status_code=204, dependencies=OWN)
+def forget_interest(request: Request, user_id: UUID, topic_type: str, topic_key: str) -> Response:
+    """Forget a learned topic (its score starts again from zero)."""
+    with request.app.state.db.connection() as conn:
+        if not forget_topic(cursor_of(conn), user_id, topic_type, topic_key):
+            raise HTTPException(status_code=404, detail="no such learned interest")
     return Response(status_code=204)
 
 
