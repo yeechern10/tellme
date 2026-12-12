@@ -15,7 +15,48 @@ def build_ui(client: TellMeClient) -> gr.Blocks:
     with gr.Blocks(title="TellMe") as demo:
         gr.Markdown(f"# TellMe\nNews events from the TellMe API at `{client.base_url}`.")
 
+        with gr.Tab("Build"):
+            gr.Markdown("Starts a build through `POST /v1/jobs`. **Each build calls paid search and LLM APIs and "
+                        "writes to the database**; keep the query list short.")
+            queries = gr.Textbox(label="Queries, one per line", lines=4, placeholder="central bank interest rates")
+            with gr.Row():
+                time_range = gr.Radio(views.TIME_RANGES, value="pd", label="Time range")
+                language = gr.Textbox(value="en", label="Language", max_lines=1)
+            submit = gr.Button("Start build", variant="primary")
+            job_id = gr.State(None)
+            job_status = gr.Markdown()
+            job_results = gr.Markdown()
+            timer = gr.Timer(POLL_SECONDS, active=False)
+
+            def start(text, time_range_value, language_value):
+                query_list = views.parse_queries(text)
+                if not query_list:
+                    return None, "Enter at least one query.", "", gr.Timer(active=False)
+                try:
+                    created = client.submit_job(query_list, time_range_value, language_value.strip() or "en")
+                except ApiError as exc:
+                    return None, f"⚠️ {exc}", "", gr.Timer(active=False)
+                note = ("" if created["status"] == "queued"
+                        else "The same request is already running; following that job.\n\n")
+                return created["job_id"], f"{note}Job `{created['job_id']}` {created['status']}…", "", \
+                    gr.Timer(active=True)
+
+            def poll(current_job):
+                if not current_job:
+                    return gr.Markdown(), gr.Markdown(), gr.Timer(active=False)
+                try:
+                    job = client.get_job(current_job)
+                except ApiError as exc:
+                    return f"⚠️ {exc}", gr.Markdown(), gr.Timer(active=False)
+                finished = job["status"] in views.FINISHED
+                return views.job_markdown(job), views.job_results_markdown(job), gr.Timer(active=not finished)
+
+            submit.click(start, [queries, time_range, language], [job_id, job_status, job_results, timer])
+            timer.tick(poll, job_id, [job_status, job_results, timer])
         with gr.Tab("Events"):
+            gr.Markdown("Browse events already stored in the database: no web search, no LLM calls, no cost. "
+                        "Filter by date, IPTC keyword (includes the keywords below it) and importance, then "
+                        "select a row for its summary, keywords and article links.")
             event_ids = gr.State([])
             offset = gr.State(0)
             with gr.Row():
@@ -74,44 +115,6 @@ def build_ui(client: TellMeClient) -> gr.Blocks:
             table.select(show_event, event_ids, detail)
             demo.load(load_keywords, None, keyword).then(lambda *a: load_events(*a, 0), filters, outputs)
 
-        with gr.Tab("Build"):
-            gr.Markdown("Starts a build through `POST /v1/jobs`. **Each build calls paid search and LLM APIs and "
-                        "writes to the database**; keep the query list short.")
-            queries = gr.Textbox(label="Queries, one per line", lines=4, placeholder="central bank interest rates")
-            with gr.Row():
-                time_range = gr.Radio(views.TIME_RANGES, value="pd", label="Time range")
-                language = gr.Textbox(value="en", label="Language", max_lines=1)
-            submit = gr.Button("Start build", variant="primary")
-            job_id = gr.State(None)
-            job_status = gr.Markdown()
-            job_results = gr.Markdown()
-            timer = gr.Timer(POLL_SECONDS, active=False)
-
-            def start(text, time_range_value, language_value):
-                query_list = views.parse_queries(text)
-                if not query_list:
-                    return None, "Enter at least one query.", "", gr.Timer(active=False)
-                try:
-                    created = client.submit_job(query_list, time_range_value, language_value.strip() or "en")
-                except ApiError as exc:
-                    return None, f"⚠️ {exc}", "", gr.Timer(active=False)
-                note = ("" if created["status"] == "queued"
-                        else "The same request is already running; following that job.\n\n")
-                return created["job_id"], f"{note}Job `{created['job_id']}` {created['status']}…", "", \
-                    gr.Timer(active=True)
-
-            def poll(current_job):
-                if not current_job:
-                    return gr.Markdown(), gr.Markdown(), gr.Timer(active=False)
-                try:
-                    job = client.get_job(current_job)
-                except ApiError as exc:
-                    return f"⚠️ {exc}", gr.Markdown(), gr.Timer(active=False)
-                finished = job["status"] in views.FINISHED
-                return views.job_markdown(job), views.job_results_markdown(job), gr.Timer(active=not finished)
-
-            submit.click(start, [queries, time_range, language], [job_id, job_status, job_results, timer])
-            timer.tick(poll, job_id, [job_status, job_results, timer])
     return demo
 
 

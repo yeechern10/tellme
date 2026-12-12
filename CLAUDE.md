@@ -43,7 +43,7 @@ docker compose up -d                      # pgvector Postgres (init.sql + option
 docker compose run --rm admin migrate     # migrations / init-keywords in the container, as the admin user
 ```
 
-UI, from `apps/web/gradio-ui`: `uv run gradio-ui` serves 127.0.0.1:7860 against `TELLME_API_URL` (default `http://localhost:8000`; port via `GRADIO_SERVER_PORT`). The Events tab browses stored events (date range, IPTC keyword with its subtree, minimum importance, detail view); the Build tab starts a job and polls it every 3 s. Its tests (`uv run pytest`) fake the API with an httpx `MockTransport`.
+UI, from `apps/web/gradio-ui`: `uv run gradio-ui` serves 127.0.0.1:7860 against `TELLME_API_URL` (default `http://localhost:8000`; port via `GRADIO_SERVER_PORT`). The Build tab (first) starts a job and polls it every 3 s; the Events tab browses events already stored (date range, IPTC keyword with its subtree, minimum importance, detail view; no web search or LLM calls). Its tests (`uv run pytest`) fake the API with an httpx `MockTransport`.
 
 Airflow, from `apps/dags`: `docker compose up -d` (needs `apps/dags/.env` with the Fernet, JWT and API secrets; see `.env.example`). The UI is at 127.0.0.1:8080. It reaches the API at `host.docker.internal:8000`.
 
