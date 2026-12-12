@@ -132,6 +132,7 @@ def build_ui(client: TellMeClient) -> gr.Blocks:
 
 
 def main() -> None:
-    client = TellMeClient(os.environ.get("TELLME_API_URL", "http://localhost:8000"))
+    # 127.0.0.1, not localhost: localhost can resolve to ::1, where another process may hold port 8000.
+    client = TellMeClient(os.environ.get("TELLME_API_URL", "http://127.0.0.1:8000"))
     build_ui(client).launch(server_name=os.environ.get("GRADIO_SERVER_NAME", "127.0.0.1"),
                             server_port=int(os.environ.get("GRADIO_SERVER_PORT", "7860")))

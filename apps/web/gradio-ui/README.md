@@ -4,7 +4,7 @@ Gradio UI for the TellMe API. It talks to the backend over HTTP only.
 
 ```sh
 uv sync
-TELLME_API_URL=http://localhost:8000 uv run gradio-ui   # http://127.0.0.1:7860 (GRADIO_SERVER_PORT to change)
+uv run gradio-ui                                        # http://127.0.0.1:7860 (GRADIO_SERVER_PORT to change); API at TELLME_API_URL, default http://127.0.0.1:8000
 uv run pytest                                           # fakes the API, no backend needed
 uv run ruff check src tests
 ```
