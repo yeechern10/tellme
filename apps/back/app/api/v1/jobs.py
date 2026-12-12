@@ -1,4 +1,7 @@
-"""The job API: start a build without holding the request open (`/v1/events:build` stays synchronous)."""
+"""The job API: start a build without holding the request open (`/v1/events:build` stays synchronous).
+
+Submitting a job (paid) needs a session token; the submitter's id is stored for audit. Reading a job by id stays
+open: knowing a job id is not proof of owning it, and nothing here checks ownership."""
 
 from datetime import datetime
 from typing import Literal, Optional
@@ -11,7 +14,7 @@ from pydantic import BaseModel, Field
 from ...core.config import Settings
 from ...db.users import subscription_queries
 from ...schemas import EventRequest, EventResponse
-from ..deps import get_settings
+from ..deps import current_user, get_settings
 
 router = APIRouter()
 
@@ -41,8 +44,9 @@ class JobShow(BaseModel):
 
 @router.post("/jobs", status_code=202, response_model=JobCreated,
              responses={200: {"model": JobCreated, "description": "The same request is already queued or running"}})
-def submit_job(request: Request, payload: EventRequest, response: Response) -> JobCreated:
-    job, created = request.app.state.jobs.submit(payload)
+def submit_job(request: Request, payload: EventRequest, response: Response,
+               user: dict = Depends(current_user)) -> JobCreated:
+    job, created = request.app.state.jobs.submit(payload, user["id"])
     if not created:
         response.status_code = 200
     return JobCreated(job_id=job["id"], status=job["status"])
@@ -55,17 +59,19 @@ class SubscriptionJobRequest(BaseModel):
 
 @router.post("/jobs:subscriptions", status_code=202, response_model=JobCreated,
              responses={200: {"model": JobCreated, "description": "The same request is already queued or running"},
-                        422: {"description": "No user follows a company or location"}})
+                        422: {"description": "You follow no company or location"}})
 def submit_subscription_job(request: Request, payload: SubscriptionJobRequest, response: Response,
-                            settings: Settings = Depends(get_settings)) -> JobCreated:
-    """A normal build job whose queries are the companies and locations users follow, most-followed first, at
-    most SUBSCRIPTION_MAX_QUERIES. Each build is paid."""
+                            settings: Settings = Depends(get_settings),
+                            user: dict = Depends(current_user)) -> JobCreated:
+    """A normal build job whose queries are the companies (first) and locations the caller follows, at most
+    SUBSCRIPTION_MAX_QUERIES. Each build is paid."""
     with request.app.state.db.connection() as conn:
-        queries = subscription_queries(conn.cursor(row_factory=dict_row), settings.SUBSCRIPTION_MAX_QUERIES)
+        queries = subscription_queries(conn.cursor(row_factory=dict_row), user["id"],
+                                       settings.SUBSCRIPTION_MAX_QUERIES)
     if not queries:
-        raise HTTPException(status_code=422, detail="no subscribed companies or locations to search for")
+        raise HTTPException(status_code=422, detail="you follow no companies or locations to search for")
     return submit_job(request, EventRequest(query_list=queries, time_range=payload.time_range,
-                                            language=payload.language), response)
+                                            language=payload.language), response, user)
 
 
 @router.get("/jobs/{job_id}", response_model=JobShow)
@@ -73,5 +79,5 @@ def get_job(request: Request, job_id: UUID) -> JobShow:
     job = request.app.state.jobs.store.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
-    return JobShow(job_id=job["id"], **{k: v for k, v in job.items() if k not in ("id", "request_hash")
+    return JobShow(job_id=job["id"], **{k: v for k, v in job.items() if k not in ("id", "request_hash", "user_id")
                                         and v is not None})

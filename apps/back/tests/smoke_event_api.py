@@ -1,3 +1,5 @@
+import os
+
 import requests
 import random
 from tqdm import tqdm
@@ -20,6 +22,8 @@ def main():
 
 
 
+    headers = login_headers(args.base_url) if args.job else {}
+
     for keyword in tqdm(random.sample(keywords_list, k=args.num)):
         print(f"========== Retrieving events for keyword: {keyword} ==========") 
         request_body = {
@@ -28,7 +32,7 @@ def main():
             "language": "en"
             }
         if args.job:
-            run_job(args.base_url, request_body, keyword)
+            run_job(args.base_url, request_body, keyword, headers)
             continue
         response = requests.post(f"{args.base_url}/v1/events:build", json=request_body, timeout=900)
         if response.status_code == 200:
@@ -41,8 +45,21 @@ def main():
             print(f"Failed to retrieve events for keyword '{keyword}'. Status code: {response.status_code}")
 
 
-def run_job(base_url: str, request_body: dict, keyword: str, poll_seconds: float = 5, timeout: float = 1800):
-    submitted = requests.post(f"{base_url}/v1/jobs", json=request_body, timeout=30)
+def login_headers(base_url: str) -> dict:
+    """Submitting a job needs a session: log in as TELLME_USERNAME / TELLME_PASSWORD (env)."""
+    username, password = os.environ.get("TELLME_USERNAME"), os.environ.get("TELLME_PASSWORD")
+    if not username or not password:
+        raise SystemExit("--job needs TELLME_USERNAME and TELLME_PASSWORD set (an account from POST /v1/auth/signup)")
+    response = requests.post(f"{base_url}/v1/auth/login", json={"username": username, "password": password},
+                             timeout=30)
+    if response.status_code != 200:
+        raise SystemExit(f"Login failed ({response.status_code}): {response.text}")
+    return {"Authorization": f"Bearer {response.json()['token']}"}
+
+
+def run_job(base_url: str, request_body: dict, keyword: str, headers: dict, poll_seconds: float = 5,
+            timeout: float = 1800):
+    submitted = requests.post(f"{base_url}/v1/jobs", json=request_body, headers=headers, timeout=30)
     submitted.raise_for_status()
     job_id = submitted.json()["job_id"]
     print(f"Job {job_id} ({'new' if submitted.status_code == 202 else 'already active'})")

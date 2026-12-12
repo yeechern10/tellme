@@ -13,11 +13,11 @@ USER_COLUMNS = "id, username, country_code, user_language, created_at"
 
 
 def create_user(cursor: psycopg.Cursor, username: str, country_code: Optional[str],
-                user_language: Optional[str]) -> Optional[dict]:
-    """The new user, or None when the username is taken."""
-    cursor.execute(f"""INSERT INTO {TABLE_NAMES['users']} (username, country_code, user_language)
-                       VALUES (%s, %s, %s) ON CONFLICT (username) DO NOTHING RETURNING {USER_COLUMNS}""",
-                   (username, country_code, user_language))
+                user_language: Optional[str], password_hash: Optional[str] = None) -> Optional[dict]:
+    """The new user, or None when the username is taken (compared case-insensitively)."""
+    cursor.execute(f"""INSERT INTO {TABLE_NAMES['users']} (username, country_code, user_language, password_hash)
+                       VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING {USER_COLUMNS}""",
+                   (username, country_code, user_language, password_hash))
     return cursor.fetchone()
 
 
@@ -94,23 +94,20 @@ def get_subscriptions(cursor: psycopg.Cursor, user_id: UUID) -> dict[str, list[d
     return {"keywords": keywords, "locations": locations, "companies": cursor.fetchall()}
 
 
-def subscription_queries(cursor: psycopg.Cursor, limit: int) -> list[str]:
-    """Search queries for every user's subscribed companies and locations, the most-subscribed first, without
-    duplicates, at most `limit`. A company is searched by name; a subdivision as '<name>, <country>'."""
+def subscription_queries(cursor: psycopg.Cursor, user_id: UUID, limit: int) -> list[str]:
+    """Search queries for one user's followed companies (by name, first) and locations (a subdivision as
+    '<name>, <country>'), sorted by text, without duplicates, at most `limit`."""
     cursor.execute(f"""
-        SELECT query, max(subscribers) AS subscribers FROM (
-            SELECT c.name AS query, count(*) AS subscribers
-            FROM {TABLE_NAMES['user_companies']} AS uc JOIN {TABLE_NAMES['companies']} AS c ON c.id = uc.company_id
-            GROUP BY c.id, c.name
-          UNION ALL
-            SELECT CASE WHEN l.kind = 'subdivision' THEN l.name || ', ' || country.name ELSE l.name END,
-                   count(*)
-            FROM {TABLE_NAMES['user_locations']} AS ul
-            JOIN {TABLE_NAMES['locations']} AS l ON l.code = ul.location_code
-            JOIN {TABLE_NAMES['locations']} AS country ON country.code = l.country_code
-            GROUP BY l.code, l.kind, l.name, country.name) AS q
-        GROUP BY query
-        ORDER BY subscribers DESC, query""")
+        SELECT c.name AS query, 0 AS kind
+        FROM {TABLE_NAMES['user_companies']} AS uc JOIN {TABLE_NAMES['companies']} AS c ON c.id = uc.company_id
+        WHERE uc.user_id = %(user_id)s
+      UNION ALL
+        SELECT CASE WHEN l.kind = 'subdivision' THEN l.name || ', ' || country.name ELSE l.name END, 1
+        FROM {TABLE_NAMES['user_locations']} AS ul
+        JOIN {TABLE_NAMES['locations']} AS l ON l.code = ul.location_code
+        JOIN {TABLE_NAMES['locations']} AS country ON country.code = l.country_code
+        WHERE ul.user_id = %(user_id)s
+        ORDER BY kind, query""", {"user_id": user_id})
     queries: list[str] = []
     seen: set[str] = set()
     for row in cursor.fetchall():
@@ -119,3 +116,56 @@ def subscription_queries(cursor: psycopg.Cursor, limit: int) -> list[str]:
             seen.add(key)
             queries.append(row["query"])
     return queries[:limit]
+
+
+# ---------- credentials and sessions ----------
+
+def get_user_credentials(cursor: psycopg.Cursor, username: str) -> Optional[dict]:
+    """id and password_hash for a (normalized) username, or None."""
+    cursor.execute(f"SELECT id, password_hash FROM {TABLE_NAMES['users']} WHERE lower(username) = %s",
+                   (username,))
+    return cursor.fetchone()
+
+
+def get_password_hash(cursor: psycopg.Cursor, user_id: UUID) -> Optional[str]:
+    cursor.execute(f"SELECT password_hash FROM {TABLE_NAMES['users']} WHERE id = %s", (user_id,))
+    row = cursor.fetchone()
+    return row["password_hash"] if row else None
+
+
+def set_password(cursor: psycopg.Cursor, user_id: UUID, password_hash: str) -> None:
+    cursor.execute(f"UPDATE {TABLE_NAMES['users']} SET password_hash = %s WHERE id = %s", (password_hash, user_id))
+
+
+def create_session(cursor: psycopg.Cursor, user_id: UUID, token_hash: bytes, ttl_days: int):
+    """Store a session; returns its expiry, fixed now."""
+    cursor.execute("""INSERT INTO sessions (user_id, token_hash, expires_at)
+                      VALUES (%s, %s, now() + make_interval(days => %s)) RETURNING expires_at""",
+                   (user_id, token_hash, ttl_days))
+    return cursor.fetchone()["expires_at"]
+
+
+def get_session_user(cursor: psycopg.Cursor, token_hash: bytes) -> Optional[dict]:
+    """The user of a live (unexpired, unrevoked) session, touching last_used_at; None otherwise."""
+    columns = ", ".join(f"u.{c.strip()}" for c in USER_COLUMNS.split(","))
+    cursor.execute(f"""UPDATE sessions AS s SET last_used_at = now()
+                       FROM {TABLE_NAMES['users']} AS u
+                       WHERE s.token_hash = %s AND s.user_id = u.id AND s.expires_at > now()
+                             AND s.revoked_at IS NULL
+                       RETURNING {columns}""", (token_hash,))
+    return cursor.fetchone()
+
+
+def delete_session(cursor: psycopg.Cursor, token_hash: bytes) -> None:
+    cursor.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash,))
+
+
+def delete_user_sessions(cursor: psycopg.Cursor, user_id: UUID, keep_token_hash: Optional[bytes] = None) -> int:
+    cursor.execute("DELETE FROM sessions WHERE user_id = %s AND token_hash IS DISTINCT FROM %s",
+                   (user_id, keep_token_hash))
+    return cursor.rowcount
+
+
+def delete_expired_sessions(cursor: psycopg.Cursor) -> int:
+    cursor.execute("DELETE FROM sessions WHERE expires_at <= now() OR revoked_at IS NOT NULL")
+    return cursor.rowcount

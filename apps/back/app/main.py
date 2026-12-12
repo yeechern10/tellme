@@ -11,6 +11,7 @@ from langfuse import get_client
 from .packages.observability import init_langfuse
 from .db.connect_db import open_pool
 from .db.migrate import pending_migrations
+from .db.users import delete_expired_sessions
 from .core.jobs import JobRunner, JobStore
 from .core.pipeline import build
 from .llm.tokenizer import TokenizerWrapper
@@ -64,6 +65,9 @@ async def lifespan(app: FastAPI):
     store = JobStore(app.state.db)
     interrupted, deleted = store.recover(), store.cleanup(settings.JOB_RETENTION_DAYS)
     logger.info(f"Jobs: {interrupted} interrupted by the last shutdown marked failed; {deleted} old jobs deleted.")
+    with app.state.db.connection() as conn:
+        expired = delete_expired_sessions(conn.cursor())
+    logger.info(f"Sessions: {expired} expired or revoked deleted.")
     job_logger = get_logger("build_jobs", log_level=settings.LOG_LEVEL)
 
     def run_build(request, judger_tasks):
@@ -103,7 +107,7 @@ app = create_app()
 def main():
     uvicorn.run(
         "app.main:app",
-        host="127.0.0.1",  # loopback only: the API has no authentication (.agent/context.md)
+        host="127.0.0.1",  # loopback only: most endpoints need no login (.agent/context.md)
         port=8000,
         reload=True,
         workers=1,

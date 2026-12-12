@@ -39,16 +39,17 @@ class JobStore:
     def __init__(self, db: Database):
         self.db = db
 
-    def submit(self, request: EventRequest) -> tuple[dict, bool]:
-        """Store a queued job, or return the active job for the same request. Returns (job, created)."""
+    def submit(self, request: EventRequest, user_id: Optional[UUID] = None) -> tuple[dict, bool]:
+        """Store a queued job, or return the active job for the same request (whoever submitted it). Returns
+        (job, created). `user_id` is audit only: it records who submitted a new job and grants nothing."""
         digest = request_hash(request)
         for _ in range(3):  # the active job may finish between the insert and the select
             with self.db.connection() as conn:
                 cursor = conn.cursor(row_factory=dict_row)
                 cursor.execute("""
-                    INSERT INTO build_jobs (status, request, request_hash) VALUES ('queued', %s, %s)
+                    INSERT INTO build_jobs (status, request, request_hash, user_id) VALUES ('queued', %s, %s, %s)
                     ON CONFLICT (request_hash) WHERE status IN ('queued', 'running') DO NOTHING
-                    RETURNING *""", (Jsonb(request.model_dump(mode="json")), digest))
+                    RETURNING *""", (Jsonb(request.model_dump(mode="json")), digest, user_id))
                 row = cursor.fetchone()
                 if row:
                     return row, True
@@ -99,8 +100,8 @@ class JobRunner:
         self.jobs = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="job")
         self.judgers = ThreadPoolExecutor(max_workers=1, thread_name_prefix="job-judger")
 
-    def submit(self, request: EventRequest) -> tuple[dict, bool]:
-        job, created = self.store.submit(request)
+    def submit(self, request: EventRequest, user_id: Optional[UUID] = None) -> tuple[dict, bool]:
+        job, created = self.store.submit(request, user_id)
         if created:
             self.jobs.submit(self.run, job["id"], request)
         return job, created
