@@ -41,6 +41,7 @@ def chat(app_db, monkeypatch, judged):
             raise RuntimeError("search API down")
         return BuildResult(events=[], failed_events=[])
 
+    monkeypatch.setattr(chat_agent, "extract_and_record", lambda *a, **kw: [])  # no real extraction call
     settings = Settings(_env_file=None, CHAT_BUILDS_PER_USER_PER_DAY=1, DEEPSEEK_API_KEY="k")
     app = FastAPI()
     app.include_router(api_router)

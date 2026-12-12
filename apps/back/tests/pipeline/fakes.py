@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage
 
 from app.domain import Article
 from app.llm.outputs import (
+    ChatInterestResult,
     EventGroupingAgentResult,
     EventKeywordMatchingAgentResult,
     EventResolutionAgentResult,
@@ -218,6 +219,10 @@ def _respond(schema, text: str):
             for k in payload["candidate_keywords"]
             if topic and topic_of(k["label"]) == topic
         ]}
+
+    if schema is ChatInterestResult:  # markers in the message: co:Name, loc:US-CA, topic:some words
+        return {"companies": re.findall(r"co:(\w+)", text), "locations": re.findall(r"loc:([A-Z]{2}(?:-\w+)?)", text),
+                "topics": [t.strip() for t in re.findall(r"topic:([a-z ]+)", text)]}
 
     raise AssertionError(f"unexpected schema {schema}")
 

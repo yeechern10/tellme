@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     # agent prompt settings
     CHAT_AGENT_PROMPT_VERSION: str = "latest"
     CHAT_JUDGER_PROMPT_VERSION: str = "latest"
+    CHAT_INTEREST_AGENT_PROMPT_VERSION: str = "latest"
+    CHAT_INTEREST_JUDGER_PROMPT_VERSION: str = "latest"
     ARTICLE_EVENT_GROUPING_AGENT_PROMPT_VERSION: str = "latest"
     EVENT_RESOLUTION_AGENT_PROMPT_VERSION: str = "latest"
     EVENT_SUMMARY_AGENT_PROMPT_VERSION: str = "latest"
@@ -267,6 +269,8 @@ class Settings(BaseSettings):
     _PROMPT_DIRS: ClassVar[dict[str, str]] = {
     "CHAT_AGENT_PROMPT_VERSION": "chat_agent",
     "CHAT_JUDGER_PROMPT_VERSION": "chat_judger",
+    "CHAT_INTEREST_AGENT_PROMPT_VERSION": "chat_interest_agent",
+    "CHAT_INTEREST_JUDGER_PROMPT_VERSION": "chat_interest_judger",
     "ARTICLE_EVENT_GROUPING_AGENT_PROMPT_VERSION": "article_event_grouping_agent",
     "EVENT_RESOLUTION_AGENT_PROMPT_VERSION": "event_resolution_agent",
     "EVENT_SUMMARY_AGENT_PROMPT_VERSION": "event_summary_agent",

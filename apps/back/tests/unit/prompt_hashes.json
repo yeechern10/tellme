@@ -5,6 +5,8 @@
   "article_event_grouping_judger/v3.0.0.txt": "223a07eccd3f07de4e01f3f38df7e7f6d6d352ddd63a1a92b179adb33ad3c6e7",
   "chat_agent/v1.0.0.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "chat_agent/v1.1.0.txt": "1a05e73c1c502ad6b07107b1d9a94f5e75447fb98e054782b563ca3dbe987e41",
+  "chat_interest_agent/v1.0.0.txt": "7afc0444b16f493c62252c2de0acd32ad4c840deacc1da7c35d1f7a9357bf0e5",
+  "chat_interest_judger/v1.0.0.txt": "1812bcd9e100d4e6989aebe7bcaca99d6977d2f9c28cea3d49f9771b437ae698",
   "chat_judger/v1.0.0.txt": "10a8e1af50e35b343ce28b61c8ef51bc8d50fd86ade56ab4741a146020367318",
   "event_keyword_matching_agent/v1.0.0.txt": "7566258966bdaf25c8c3ce069a64b1ed1d0bcab82d8b6610fe9db7a670742f5d",
   "event_keyword_matching_judger/v1.0.0.txt": "446704a4231aad0ae4284a493252ea75a1de26b39f283378b0e3263b62e4e7f8",

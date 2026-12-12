@@ -25,6 +25,7 @@ from ..db.schema import TABLE_NAMES
 from ..llm.agent_runner import AgentStep
 from ..llm.evaluation.llm_judger import score_agent_output
 from ..packages import get_langfuse_callback_for_current_span, get_llm_client
+from .extract import extract_and_record
 from .refs import REF_RE, ConversationRefs
 from .tools import ChatContext, make_tools
 
@@ -116,6 +117,10 @@ def run_turn(ctx: ChatContext, user_text: Optional[str], background_tasks: Backg
         cited = cited_events(cursor, ctx.conversation_id, reply)
         pending = db_chat.pending_job(cursor, ctx.conversation_id)
 
+    if user_text is not None:  # learn interests from the message, after the reply
+        previous = next((row["content"] for row in reversed(history[:-1])
+                         if row["role"] == "assistant" and row["content"]), None)
+        background_tasks.add_task(_learn, ctx, user_text, previous)
     if step.judger:
         transcript = [{"role": m.type if m.type != "human" else "user", "content": _text(m)}
                       for m in messages + new_messages[:-1]]
@@ -133,6 +138,14 @@ def run_turn(ctx: ChatContext, user_text: Optional[str], background_tasks: Backg
             judger_num_ctx=step.judger.num_ctx, logger=ctx.logger)
     return {"message": {"role": "assistant", "content": reply, "created_at": datetime.now(UTC)},
             "cited_events": cited, "pending_job": pending}
+
+
+def _learn(ctx: ChatContext, user_text: str, previous_assistant: Optional[str]) -> None:
+    try:
+        extract_and_record(ctx.db, ctx.settings, ctx.embedding_model, ctx.user_id, user_text, previous_assistant,
+                           ctx.logger)
+    except Exception:
+        ctx.logger.exception("Could not learn interests from a chat message.")
 
 
 def chat_job_followup(db, settings: Settings, embedding_model: Any, jobs: Any,
