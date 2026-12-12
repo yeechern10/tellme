@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from ...core import security
 from ...db import users as db_users
 from ...db.insert_record import upsert_company
+from ...core.interest_import import EXPORT_PROMPT, import_interests
 from ...db.interests import forget_topic, learned_topics
 from ...db.retrieve import get_locations, list_feed_events
 from ...schemas import CompanyShow, FeedResponse, LocationShow, feed_event_show
@@ -269,6 +270,29 @@ def forget_interest(request: Request, user_id: UUID, topic_type: str, topic_key:
         if not forget_topic(cursor_of(conn), user_id, topic_type, topic_key):
             raise HTTPException(status_code=404, detail="no such learned interest")
     return Response(status_code=204)
+
+
+class InterestImport(BaseModel):
+    text: str = Field(..., max_length=20000, description="The TELLME-INTERESTS v1 block from GET /v1/interests:export-prompt")
+
+
+@router.get("/interests:export-prompt")
+def export_prompt() -> dict:
+    """A prompt to give your own chat AI; paste its answer into POST /v1/users/{id}/interests:import."""
+    return {"prompt": EXPORT_PROMPT}
+
+
+@router.post("/users/{user_id}/interests:import", dependencies=OWN)
+def import_user_interests(request: Request, user_id: UUID, payload: InterestImport,
+                          settings: Settings = Depends(get_settings)) -> dict:
+    """Follow every company, location and topic of the block that matches; report each item."""
+    with request.app.state.db.connection() as conn:
+        try:
+            items = import_interests(cursor_of(conn), user_id, payload.text, request.app.state.embedding_model,
+                                     settings.INTEREST_KEYWORD_MIN_SIMILARITY)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+    return {"items": items}
 
 
 @router.get("/users/{user_id}/feed", response_model=FeedResponse, dependencies=OWN)

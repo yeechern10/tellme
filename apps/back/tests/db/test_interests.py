@@ -158,3 +158,25 @@ def test_interests_api(app_db, world, api):
     assert api.delete(path, headers=h).status_code == 204
     assert api.delete(path, headers=h).status_code == 404
     assert api.get(f"/v1/users/{uuid4()}/interests", headers=h).status_code == 403
+
+
+def test_import_pins_what_it_matches(app_db, world, api):
+    uid, h = new_user(api)
+    api.put(f"/v1/users/{uid}/companies", json={"name": "Nvidia"}, headers=h)
+    text = ("TELLME-INTERESTS v1\ncompanies: Nvidia; NewCo\nlocations: Malaysia; Atlantis\n"
+            "topics: interest rates; volcanoes")
+    items = api.post(f"/v1/users/{uid}/interests:import", json={"text": text}, headers=h).json()["items"]
+    assert [(i["type"], i["text"], i["status"]) for i in items] == [
+        ("company", "Nvidia", "already"), ("company", "NewCo", "added"),
+        ("location", "Malaysia", "added"), ("location", "Atlantis", "not_matched"),
+        ("keyword", "interest rates", "added"), ("keyword", "volcanoes", "not_matched")]
+    subs = api.get(f"/v1/users/{uid}/subscriptions", headers=h).json()
+    assert sorted(c["name"] for c in subs["companies"]) == ["NewCo", "Nvidia"]
+    assert [loc["code"] for loc in subs["locations"]] == ["MY"]
+    assert [k["source_id"] for k in subs["keywords"]] == ["medtop:0401"]
+    bad = api.post(f"/v1/users/{uid}/interests:import", json={"text": "companies: Nvidia"}, headers=h)
+    assert bad.status_code == 422
+
+
+def test_export_prompt_route(api):
+    assert "TELLME-INTERESTS v1" in api.get("/v1/interests:export-prompt").json()["prompt"]
