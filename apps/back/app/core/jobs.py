@@ -39,17 +39,21 @@ class JobStore:
     def __init__(self, db: Database):
         self.db = db
 
-    def submit(self, request: EventRequest, user_id: Optional[UUID] = None) -> tuple[dict, bool]:
+    def submit(self, request: EventRequest, user_id: Optional[UUID] = None, source: str = "api",
+               conversation_id: Optional[UUID] = None) -> tuple[dict, bool]:
         """Store a queued job, or return the active job for the same request (whoever submitted it). Returns
-        (job, created). `user_id` is audit only: it records who submitted a new job and grants nothing."""
+        (job, created). `user_id` is audit only: it records who submitted a new job and grants nothing.
+        `source` (api, subscriptions, chat, digest) and `conversation_id` (chat builds) are stored on new jobs."""
         digest = request_hash(request)
         for _ in range(3):  # the active job may finish between the insert and the select
             with self.db.connection() as conn:
                 cursor = conn.cursor(row_factory=dict_row)
                 cursor.execute("""
-                    INSERT INTO build_jobs (status, request, request_hash, user_id) VALUES ('queued', %s, %s, %s)
+                    INSERT INTO build_jobs (status, request, request_hash, user_id, source, conversation_id)
+                    VALUES ('queued', %s, %s, %s, %s, %s)
                     ON CONFLICT (request_hash) WHERE status IN ('queued', 'running') DO NOTHING
-                    RETURNING *""", (Jsonb(request.model_dump(mode="json")), digest, user_id))
+                    RETURNING *""", (Jsonb(request.model_dump(mode="json")), digest, user_id, source,
+                                     conversation_id))
                 row = cursor.fetchone()
                 if row:
                     return row, True
@@ -59,6 +63,13 @@ class JobStore:
                 if row:
                     return row, False
         raise RuntimeError("Could not submit the job; try again.")
+
+    def count_recent(self, user_id: UUID, source: str, hours: int) -> int:
+        """Jobs of `source` the user submitted in the last `hours` (any status)."""
+        with self.db.connection() as conn:
+            return conn.execute("""SELECT count(*) FROM build_jobs WHERE user_id = %s AND source = %s
+                                   AND created_at > now() - make_interval(hours => %s)""",
+                                (user_id, source, hours)).fetchone()[0]
 
     def get(self, job_id: UUID) -> Optional[dict]:
         with self.db.connection() as conn:
@@ -99,9 +110,13 @@ class JobRunner:
         self.logger = logger
         self.jobs = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="job")
         self.judgers = ThreadPoolExecutor(max_workers=1, thread_name_prefix="job-judger")
+        # follow-up work after a job finishes (chat replies, digest delivery); blocking calls belong here
+        self.followups = ThreadPoolExecutor(max_workers=2, thread_name_prefix="job-followup")
+        self.on_finished: list[Callable[[dict], None]] = []  # called with the job row once it is terminal
 
-    def submit(self, request: EventRequest, user_id: Optional[UUID] = None) -> tuple[dict, bool]:
-        job, created = self.store.submit(request, user_id)
+    def submit(self, request: EventRequest, user_id: Optional[UUID] = None, source: str = "api",
+               conversation_id: Optional[UUID] = None) -> tuple[dict, bool]:
+        job, created = self.store.submit(request, user_id, source=source, conversation_id=conversation_id)
         if created:
             self.jobs.submit(self.run, job["id"], request)
         return job, created
@@ -115,6 +130,7 @@ class JobRunner:
         except Exception as e:
             self.logger.exception(f"Job {job_id} failed.")
             self._fail(job_id, f"{type(e).__name__}: {e}")
+            self._finished(job_id)
             return
         try:
             self.store.succeed(job_id, build_event_response(result.events).model_dump(mode="json"),
@@ -122,9 +138,33 @@ class JobRunner:
         except Exception as e:
             self.logger.exception(f"Job {job_id}: the result could not be stored.")
             self._fail(job_id, f"the result could not be stored: {type(e).__name__}: {e}")
+            self._finished(job_id)
             return
         for task in judger_tasks.tasks:  # after the job is succeeded: never on the result's path
             self.judgers.submit(task.func, *task.args, **task.kwargs)
+        self._finished(job_id)
+
+    def count_recent(self, user_id: UUID, source: str, hours: int) -> int:
+        return self.store.count_recent(user_id, source, hours)
+
+    def _finished(self, job_id: UUID) -> None:
+        """Hand the terminal job to each on_finished callback on the follow-up executor; a callback's failure is
+        logged and never changes the job."""
+        if not self.on_finished:
+            return
+        try:
+            job = self.store.get(job_id)
+        except Exception:
+            self.logger.exception(f"Job {job_id}: could not load it for its follow-ups.")
+            return
+        for callback in self.on_finished:
+            self.followups.submit(self._safe, callback, job)
+
+    def _safe(self, callback: Callable[[dict], None], job: dict) -> None:
+        try:
+            callback(job)
+        except Exception:
+            self.logger.exception(f"Job {job['id']}: a follow-up failed.")
 
     @observe(name="build_events_job")
     def _traced_build(self, job_id: UUID, request: EventRequest, judger_tasks: BackgroundTasks) -> BuildResult:
@@ -142,3 +182,4 @@ class JobRunner:
         marks them failed."""
         self.jobs.shutdown(wait=False, cancel_futures=True)
         self.judgers.shutdown(wait=False, cancel_futures=True)
+        self.followups.shutdown(wait=False, cancel_futures=True)

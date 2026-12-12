@@ -260,7 +260,8 @@ def test_reads_and_the_dag_endpoint_need_no_login(api):
     paths = api.app.openapi()["paths"]  # a bearer-token dependency shows up as the operation's `security`
     assert "security" not in paths["/v1/events:build"]["post"]  # the Airflow DAG sends no token (hard constraint)
     assert "security" not in paths["/v1/jobs/{job_id}"]["get"]  # reading a job is not an ownership check
-    assert "security" not in paths["/v1/events"]["get"]
+    # GET /v1/events and /v1/events/{id} accept an optional token (to record interest signals); still open:
+    assert api.get("/v1/events", headers={"Authorization": "Bearer not-a-session"}).status_code == 200
     assert "security" in paths["/v1/jobs"]["post"] and "security" in paths["/v1/jobs:subscriptions"]["post"]
     assert all("security" in op for path, ops in paths.items() if path.startswith("/v1/users/") for op in ops.values())
 

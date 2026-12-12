@@ -21,6 +21,7 @@ from ..db.retrieve import get_locations, get_stored_event
 from ..db.search import search_articles as db_search_articles
 from ..db.search import search_events as db_search_events
 from ..llm.embedding import embed_texts
+from ..schemas import EventRequest
 from .refs import ConversationRefs
 
 SUMMARY_CHARS = 600
@@ -186,7 +187,26 @@ def make_tools(ctx: ChatContext) -> list[BaseTool]:
         """Search the web for fresh news and build events from it (paid, takes about 2 minutes). Use only when
         search_events found nothing relevant. queries: 1-3 short search queries; time_range: pd (past day) or
         pw (past week)."""
-        return json.dumps({"error": "not available"})
+        def go(cur):
+            wanted = [q.strip() for q in queries if q and q.strip()][:ctx.settings.CHAT_BUILD_MAX_QUERIES]
+            if not wanted:
+                return {"error": "give 1 to 3 search queries"}
+            if ctx.jobs is None:
+                return {"error": "news search is not available right now"}
+            limit = ctx.settings.CHAT_BUILDS_PER_USER_PER_DAY
+            if ctx.jobs.count_recent(ctx.user_id, "chat", 24) >= limit:
+                return {"error": f"daily limit reached: {limit} news searches per day; try again tomorrow"}
+            request = EventRequest(query_list=wanted, time_range=time_range if time_range in ("pd", "pw") else "pd",
+                                   language=ctx.user_language or "en")
+            job, created = ctx.jobs.submit(request, ctx.user_id, source="chat", conversation_id=ctx.conversation_id)
+            ref = ConversationRefs(cur, ctx.conversation_id).ref("job", job["id"])
+            if not created:
+                return {"job": ref, "status": job["status"],
+                        "note": "the same search is already running; search the stored events again later"}
+            ctx.started_job = job["id"]
+            return {"job": ref, "status": job["status"], "note": "takes about 2 minutes; you will get a note when "
+                                                                 "it finishes"}
+        return run("start_news_search", go)
 
     @tool
     def import_interests(text: str) -> str:

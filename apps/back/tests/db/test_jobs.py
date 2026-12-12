@@ -188,3 +188,35 @@ def test_list_events_returns_stored_events_newest_first(client, app_db):
     assert [e["title"] for e in c.get("/v1/events", params={"since": "2026-12-10T08:30:00Z"}).json()["events"]] \
         == ["New event"]
     assert len(c.get("/v1/events", params={"limit": 1}).json()["events"]) == 1
+
+
+def test_source_conversation_and_recent_counts(app_db):
+    store = JobStore(DirectDatabase())
+    with app_db.connect() as conn:
+        uid = conn.execute("INSERT INTO users (username) VALUES ('ana') RETURNING id").fetchone()[0]
+        other = conn.execute("INSERT INTO users (username) VALUES ('bob') RETURNING id").fetchone()[0]
+        conv = conn.execute("INSERT INTO chat_conversations (user_id) VALUES (%s) RETURNING id", (uid,)).fetchone()[0]
+    job, _ = store.submit(REQUEST, uid, source="chat", conversation_id=conv)
+    assert (job["source"], job["conversation_id"]) == ("chat", conv)
+    store.submit(EventRequest(query_list=["b"]), uid)  # source api
+    store.submit(EventRequest(query_list=["c"]), other, source="chat")
+    assert store.count_recent(uid, "chat", 24) == 1
+    with app_db.connect() as conn:
+        conn.execute("UPDATE build_jobs SET created_at = now() - interval '25 hours' WHERE id = %s", (job["id"],))
+    assert store.count_recent(uid, "chat", 24) == 0
+
+
+def test_on_finished_callbacks_run_and_cannot_change_the_status(app_db):
+    store = JobStore(DirectDatabase())
+    seen = []
+
+    def boom(job):
+        raise RuntimeError("callback bug")
+
+    runner = JobRunner(store, lambda request, tasks: BuildResult(events=[an_event()], failed_events=[]),
+                       get_logger("test_jobs"))
+    runner.on_finished += [boom, lambda job: seen.append((job["id"], job["status"]))]
+    job, _ = runner.submit(REQUEST)
+    wait_for(lambda: seen)
+    assert seen == [(job["id"], "succeeded")] and status(store, job["id"]) == "succeeded"
+    runner.shutdown()
