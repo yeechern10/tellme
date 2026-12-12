@@ -9,7 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
-from ...chat.agent import run_turn
+from ...chat.agent import cited_events, run_turn
 from ...chat.tools import ChatContext
 from ...core.config import Settings
 from ...db import chat as db_chat
@@ -41,22 +41,23 @@ class PendingJob(BaseModel):
     status: str
 
 
-class ConversationDetail(BaseModel):
-    conversation: ConversationShow
-    messages: list[MessageShow]
-    pending_job: Optional[PendingJob] = None
-
-
-class MessageCreate(BaseModel):
-    content: str = Field(..., min_length=1, max_length=4000)
-
-
 class CitedEvent(BaseModel):
     ref: str
     id: UUID
     title: str
     start: Optional[datetime] = None
     end: Optional[datetime] = None
+
+
+class ConversationDetail(BaseModel):
+    conversation: ConversationShow
+    messages: list[MessageShow]
+    pending_job: Optional[PendingJob] = None
+    cited_events: list[CitedEvent] = []
+
+
+class MessageCreate(BaseModel):
+    content: str = Field(..., min_length=1, max_length=4000)
 
 
 class TurnShow(BaseModel):
@@ -89,13 +90,17 @@ def list_conversations(request: Request, user_id: UUID, user: dict = Depends(own
 @router.get("/users/{user_id}/conversations/{conversation_id}", response_model=ConversationDetail)
 def get_conversation(request: Request, user_id: UUID, conversation_id: UUID,
                      user: dict = Depends(own_user)) -> ConversationDetail:
-    """The user's messages and the assistant's answers, and the chat build still running, if any."""
+    """The user's messages and the assistant's answers, the events those answers cite (by ref) and the chat
+    build still running, if any."""
     with request.app.state.db.connection() as conn:
         cursor = conn.cursor(row_factory=dict_row)
         conversation = _conversation_or_404(cursor, user_id, conversation_id)
+        messages = db_chat.visible_messages(cursor, conversation_id)
+        answers = "\n".join(m["content"] for m in messages if m["role"] == "assistant")
         return ConversationDetail(conversation=ConversationShow(**conversation),
-                                  messages=[MessageShow(**m) for m in db_chat.visible_messages(cursor, conversation_id)],
-                                  pending_job=db_chat.pending_job(cursor, conversation_id))
+                                  messages=[MessageShow(**m) for m in messages],
+                                  pending_job=db_chat.pending_job(cursor, conversation_id),
+                                  cited_events=cited_events(cursor, conversation_id, answers))
 
 
 @router.delete("/users/{user_id}/conversations/{conversation_id}", status_code=204)

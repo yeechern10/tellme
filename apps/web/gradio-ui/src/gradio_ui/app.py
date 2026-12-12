@@ -16,6 +16,7 @@ from . import views
 from .client import ApiError, AuthError, TellMeClient
 
 POLL_SECONDS = 3
+FOLLOWUP_TICKS = 20  # after a chat build ends, wait up to 20 polls (60 s) for the agent's follow-up answer
 PAGE_SIZE = 25
 SESSION_ENDED = "Your session ended. Log in again on the Account tab."
 NEEDS_LOGIN = "Log in or sign up on the **Account** tab first."
@@ -130,6 +131,32 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                     import_button = gr.Button("Import")
                     import_report = gr.Markdown()
 
+        # ------------------------------------------------------------------ Chat
+        with gr.Tab("Chat"):
+            chat_note = gr.Markdown(NEEDS_LOGIN, visible=False)
+            with gr.Group(visible=False) as chat_box:
+                gr.Markdown("Ask about the news stored in TellMe; ask it to follow a company, place or topic, or "
+                            "paste a `TELLME-INTERESTS v1` block. When nothing is stored it can start a small "
+                            "**paid** news search (a few a day) and answers here when it finishes.")
+                chat_cid = gr.State(None)
+                chat_wait = gr.State(None)
+                chat_pending_text = gr.State("")
+                with gr.Row():
+                    conversation = gr.Dropdown(label="Conversation", choices=[], scale=4)
+                    chat_new = gr.Button("New", size="sm", scale=1)
+                    chat_delete = gr.Button("Delete", size="sm", variant="stop", scale=1)
+                chatbot = gr.Chatbot(height=460, label="TellMe")
+                with gr.Row():
+                    chat_input = gr.Textbox(label="Message", placeholder="What happened with Nvidia this week?",
+                                            max_lines=6, scale=5)
+                    chat_send = gr.Button("Send", variant="primary", scale=1)
+                chat_status = gr.Markdown()
+                cited_ids = gr.State([])
+                cited_table = gr.Dataframe(headers=views.CITED_COLUMNS, interactive=False, wrap=True,
+                                           column_widths=["80%", "20%"], label="Cited events")
+                cited_detail = gr.Markdown()
+            chat_timer = gr.Timer(POLL_SECONDS, active=False)
+
         # ------------------------------------------------------------------ Build
         with gr.Tab("Build"):
             build_note = gr.Markdown(NEEDS_LOGIN, visible=False)
@@ -180,7 +207,7 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
 
         # ================================================================== session plumbing
         view_components = [checking, logged_out_box, logged_in_box, today_note, today_box, subs_note, subs_box,
-                           onboarding_box, build_note, build_box, account_md]
+                           onboarding_box, build_note, build_box, chat_note, chat_box, account_md]
         session_outputs = [session, stored, *view_components]
 
         def view(sess: Optional[dict]) -> list:
@@ -193,7 +220,8 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                     gr.update(visible=not on), gr.update(visible=on), gr.update(visible=on and not ready),
                     gr.update(visible=not ready, value=note + (" Builds are paid, so they need an account."
                                                                if not on else "")),
-                    gr.update(visible=ready), views.account_markdown(sess["user"]) if on else ""]
+                    gr.update(visible=ready), gr.update(visible=not ready, value=note), gr.update(visible=ready),
+                    views.account_markdown(sess["user"]) if on else ""]
 
         def signed(sess: Optional[dict]) -> list:
             """Values for session_outputs: the session in memory and in the browser, and what is visible."""
@@ -365,6 +393,66 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
 
         today_outputs = [today_table, today_ids, today_status]
 
+        # ------------------------------------------------------------------ chat handlers
+        def render_chat(cid, detail, wait=None):
+            """Values for chat_outputs. Polls while a chat build runs, then until its follow-up answer arrives."""
+            if detail is None:
+                return None, [], [], [], "", None, gr.Timer(active=False)
+            cited, count, pending = detail.get("cited_events", []), len(detail["messages"]), detail["pending_job"]
+            if pending:
+                wait, status = {"count": count, "ticks": 0}, "A news search is running; the answer appears here."
+            elif wait and count <= wait["count"] and wait["ticks"] < FOLLOWUP_TICKS:
+                wait, status = {**wait, "ticks": wait["ticks"] + 1}, "The search finished; writing the answer…"
+            else:
+                wait, status = None, ""
+            return (cid, views.chat_history(detail["messages"], cited), views.cited_rows(cited),
+                    [e["id"] for e in cited], status, wait, gr.Timer(active=wait is not None))
+
+        def conversations_dropdown(sess, value=None):
+            convos = client.list_conversations(sess["token"], sess["user"]["id"])
+            ids = [c["id"] for c in convos]
+            return gr.Dropdown(choices=views.conversation_choices(convos),
+                               value=value if value in ids else (ids[0] if ids else None))
+
+        def open_conversation(sess, cid):
+            if not cid:
+                return render_chat(None, None)
+            return render_chat(cid, client.get_conversation(sess["token"], sess["user"]["id"], cid))
+
+        def new_conversation(sess):
+            created = client.create_conversation(sess["token"], sess["user"]["id"])
+            return conversations_dropdown(sess, created["id"])
+
+        def delete_conversation(sess, cid):
+            if cid:
+                client.delete_conversation(sess["token"], sess["user"]["id"], cid)
+            return conversations_dropdown(sess)
+
+        def echo(history, text):
+            """Show the user's message at once; the turn itself runs next."""
+            if not text.strip():
+                return gr.update(), gr.update(), ""
+            return [*(history or []), {"role": "user", "content": text.strip()}], "", text.strip()
+
+        def send(sess, cid, text):
+            if not text:
+                return (gr.update(),) + tuple(gr.update() for _ in chat_outputs)
+            if not cid:
+                cid = client.create_conversation(sess["token"], sess["user"]["id"])["id"]
+            client.send_message(sess["token"], sess["user"]["id"], cid, text)
+            detail = client.get_conversation(sess["token"], sess["user"]["id"], cid)
+            return conversations_dropdown(sess, cid), *render_chat(cid, detail)
+
+        def poll_chat(sess, cid, wait):
+            if not sess or not cid:
+                return render_chat(None, None)
+            try:
+                return render_chat(cid, client.get_conversation(sess["token"], sess["user"]["id"], cid), wait)
+            except ApiError as exc:  # stop polling; a 401 is handled by the next action
+                return cid, gr.update(), gr.update(), gr.update(), f"⚠️ {exc}", None, gr.Timer(active=False)
+
+        chat_outputs = [chat_cid, chatbot, cited_table, cited_ids, chat_status, chat_wait, chat_timer]
+
         # ------------------------------------------------------------------ build handlers
         def started(created):
             note = ("" if created["status"] == "queued"
@@ -459,7 +547,8 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
             """Once a session is set: fill the profile form, interests and Today."""
             (event.then(fill_profile, session, [profile_name, profile_country, profile_language, profile_email])
                   .then(guarded(refresh_subscriptions, 5), session, subs_outputs + session_outputs)
-                  .then(guarded(load_today, 3), session, today_outputs + session_outputs))
+                  .then(guarded(load_today, 3), session, today_outputs + session_outputs)
+                  .then(guarded(conversations_dropdown, 1), session, [conversation, *session_outputs]))
 
         after_login(demo.load(restore, stored, session_outputs))
         demo.load(load_pickers, None, [follow_keyword, follow_location, signup_country, profile_country])
@@ -469,7 +558,8 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
                                        [account_msg, login_password, *session_outputs]))
         after_login(signup_button.click(do_signup, [signup_name, signup_password, signup_confirm, signup_country,
                                                     signup_language, signup_email], [account_msg, *session_outputs]))
-        logout_button.click(do_logout, session, [account_msg, today_table, today_ids, subs_md, *session_outputs])
+        logout_button.click(do_logout, session, [account_msg, today_table, today_ids, subs_md, *session_outputs]) \
+            .then(lambda: render_chat(None, None), None, chat_outputs)
         profile_save.click(save_profile, [session, profile_name, profile_country, profile_language, profile_email],
                            [account_msg, *session_outputs])
         password_button.click(guarded(change_password, 1), [session, current_password, new_password, new_confirm],
@@ -489,6 +579,16 @@ def build_ui(client: TellMeClient, session_secret: Optional[str] = None) -> gr.B
         import_button.click(guarded(do_import, 6), [session, import_text],
                             [import_report, *subs_outputs, *session_outputs])
         after_login(onboarding_done.click(finish_onboarding, session, [onboarding_msg, *session_outputs]))
+
+        conversation.change(guarded(open_conversation, 7), [session, conversation], chat_outputs + session_outputs)
+        chat_new.click(guarded(new_conversation, 1), session, [conversation, *session_outputs])
+        chat_delete.click(guarded(delete_conversation, 1), [session, chat_cid], [conversation, *session_outputs])
+        for trigger in (chat_send.click, chat_input.submit):
+            trigger(echo, [chatbot, chat_input], [chatbot, chat_input, chat_pending_text]) \
+                .then(guarded(send, 8), [session, chat_cid, chat_pending_text],
+                      [conversation, *chat_outputs, *session_outputs])
+        chat_timer.tick(poll_chat, [session, chat_cid, chat_wait], chat_outputs)
+        cited_table.select(show_event, [session, cited_ids], cited_detail)
 
         today_refresh.click(guarded(load_today, 3), session, today_outputs + session_outputs)
         today_table.select(show_event, [session, today_ids], today_detail)

@@ -146,5 +146,25 @@ class TellMeClient:
         """[{type, text, status: added | already | not_matched}]; 422 without the TELLME-INTERESTS v1 header."""
         return self._request("POST", f"/v1/users/{user_id}/interests:import", token=token, json={"text": text})["items"]
 
+    # ---------- chat ----------
+
+    def create_conversation(self, token: str, user_id: str, title: Optional[str] = None) -> dict:
+        return self._request("POST", f"/v1/users/{user_id}/conversations", token=token, json={"title": title})
+
+    def list_conversations(self, token: str, user_id: str) -> list[dict]:
+        return self._request("GET", f"/v1/users/{user_id}/conversations", token=token)
+
+    def get_conversation(self, token: str, user_id: str, conversation_id: str) -> dict:
+        """{conversation, messages, pending_job, cited_events}"""
+        return self._request("GET", f"/v1/users/{user_id}/conversations/{conversation_id}", token=token)
+
+    def send_message(self, token: str, user_id: str, conversation_id: str, content: str) -> dict:
+        """{message, cited_events, pending_job}. A turn can take several model and tool calls: 180 s timeout."""
+        return self._request("POST", f"/v1/users/{user_id}/conversations/{conversation_id}/messages", token=token,
+                             json={"content": content}, timeout=180.0)
+
+    def delete_conversation(self, token: str, user_id: str, conversation_id: str) -> None:
+        self._request("DELETE", f"/v1/users/{user_id}/conversations/{conversation_id}", token=token)
+
     def get_job(self, job_id: str) -> dict:
         return self._request("GET", f"/v1/jobs/{job_id}")

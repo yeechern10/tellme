@@ -179,6 +179,15 @@ def auth_api():
             return httpx.Response(200, json={"items": []})
         if path == "/v1/users/u1/onboarding:complete":
             return httpx.Response(200, json={**USER, "onboarded_at": "2026-12-12T00:00:00Z"})
+        if path == "/v1/users/u1/conversations":
+            convo = {"id": "c1", "title": "", "created_at": "x", "updated_at": "x"}
+            return httpx.Response(201 if method == "POST" else 200, json=convo if method == "POST" else [convo])
+        if path == "/v1/users/u1/conversations/c1/messages":
+            return httpx.Response(200, json={"message": {"role": "assistant", "content": "E_1", "created_at": "x"},
+                                             "cited_events": CITED, "pending_job": None})
+        if path == "/v1/users/u1/conversations/c1" and method == "GET":
+            return httpx.Response(200, json={"conversation": {"id": "c1"}, "messages": [], "pending_job": None,
+                                             "cited_events": []})
         if path == "/v1/users/u1/password":
             return httpx.Response(403, json={"detail": "current password is wrong"})
         if path == "/v1/users/u1/companies" and method == "PUT":
@@ -306,3 +315,30 @@ def test_build_ui_with_a_new_user(auth_api):
     assert isinstance(build_ui(auth_api[0], session_secret="s"), gr.Blocks)
     assert views.needs_onboarding({**USER, "onboarded_at": None})
     assert not views.needs_onboarding({**USER, "onboarded_at": "2026-12-12T00:00:00Z"})
+
+
+CITED = [{"ref": "E_1", "id": "e1", "title": "CA chips", "start": "2026-12-11T09:00:00+00:00",
+          "end": "2026-12-11T10:00:00+00:00"}]
+
+
+def test_chat_views():
+    assert views.link_refs("See E_1 and E_9", CITED) == "See **CA chips** (2026-12-11) and E_9"
+    history = views.chat_history([{"role": "user", "content": "hi", "created_at": "x"},
+                                  {"role": "tool", "content": "{}", "created_at": "x"},
+                                  {"role": "assistant", "content": "About E_1.", "created_at": "x"}], CITED)
+    assert history == [{"role": "user", "content": "hi"},
+                       {"role": "assistant", "content": "About **CA chips** (2026-12-11)."}]
+    assert views.cited_rows(CITED) == [["CA chips", "2026-12-11"]]
+
+
+def test_chat_calls(auth_api):
+    client, calls = auth_api
+    client.send_message("t1", "u1", "c1", "nvidia news?")
+    assert calls[-1].method == "POST" and calls[-1].url.path == "/v1/users/u1/conversations/c1/messages"
+    assert json.loads(calls[-1].content) == {"content": "nvidia news?"}
+    assert calls[-1].headers["authorization"] == "Bearer t1"
+    assert client.create_conversation("t1", "u1")["id"] == "c1"
+    assert client.list_conversations("t1", "u1")[0]["id"] == "c1"
+    assert client.get_conversation("t1", "u1", "c1")["pending_job"] is None
+    client.delete_conversation("t1", "u1", "c1")
+    assert calls[-1].method == "DELETE" and calls[-1].url.path == "/v1/users/u1/conversations/c1"

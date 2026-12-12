@@ -1,5 +1,6 @@
 """Pure formatting from API JSON to what the components show. No Gradio, no HTTP, so it is easy to test."""
 
+import re
 from datetime import datetime
 from typing import Optional
 
@@ -199,3 +200,40 @@ def interests_markdown(interests: dict) -> str:
              else "nothing learned yet: the Events tab, opened events and chat teach it, silently")
     return (f"### Followed\n\n{subscriptions_markdown(interests['pinned'])}\n\n"
             f"### Learned from what you read and ask\n\n{shown}")
+
+
+CITED_COLUMNS = ["Cited event", "Date"]
+_EVENT_REF = re.compile(r"\bE_\d+\b")
+
+
+def _day(event: dict) -> str:
+    when = event.get("end") or event.get("start")
+    return when[:10] if when else ""
+
+
+def link_refs(text: str, cited_events: list[dict]) -> str:
+    """Replace each known `E_n` with the event's title in bold and its date; unknown refs stay as they are."""
+    known = {e["ref"]: e for e in cited_events}
+
+    def show(match: re.Match) -> str:
+        event = known.get(match.group(0))
+        if not event:
+            return match.group(0)
+        day = _day(event)
+        return f"**{event['title']}**" + (f" ({day})" if day else "")
+
+    return _EVENT_REF.sub(show, text)
+
+
+def chat_history(messages: list[dict], cited_events: list[dict]) -> list[dict]:
+    """Chatbot messages: the user's and the assistant's only, with event refs shown as titles."""
+    return [{"role": m["role"], "content": link_refs(m["content"], cited_events) if m["role"] == "assistant"
+             else m["content"]} for m in messages if m["role"] in ("user", "assistant")]
+
+
+def cited_rows(cited_events: list[dict]) -> list[list]:
+    return [[e["title"], _day(e)] for e in cited_events]
+
+
+def conversation_choices(conversations: list[dict]) -> list[tuple[str, str]]:
+    return [(c["title"] or "New conversation", c["id"]) for c in conversations]

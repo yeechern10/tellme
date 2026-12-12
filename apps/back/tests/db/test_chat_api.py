@@ -90,6 +90,7 @@ def test_turn_searches_and_cites(chat, stored, judged):  # noqa: F811
     assert len(judged) == 1  # queued in background tasks (TestClient runs them after the response)
     convo = client.get(f"/v1/users/{uid}/conversations/{cid}", headers=h).json()
     assert [m["role"] for m in convo["messages"]] == ["user", "assistant"]
+    assert [e["ref"] for e in convo["cited_events"]] == ["E_1"]  # for replies that arrive by polling
 
 
 def test_invented_ref_is_dropped(chat, stored):  # noqa: F811
