@@ -92,3 +92,12 @@ def test_limiter_is_bounded():
         limiter.fail(key)
     assert limiter.retry_after("a") == 0  # evicted, least recently used
     assert limiter.retry_after("c") > 0
+
+
+def test_normalize_email():
+    assert security.normalize_email("  A@B.co ") == "a@b.co"
+    assert security.normalize_email("") is None
+    assert security.normalize_email(None) is None
+    for bad in ("not-an-email", "a@b", "a b@c.de", "x" * 250 + "@b.co"):
+        with pytest.raises(ValueError):
+            security.normalize_email(bad)

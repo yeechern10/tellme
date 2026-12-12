@@ -15,7 +15,7 @@ from ...core import security
 from ...core.config import Settings
 from ...db import users as db_users
 from ..deps import AuthLimiters, bearer, current_user, get_limiters, get_settings
-from .users import UserShow, country_code_or_422, cursor_of, valid_username_or_422
+from .users import UserShow, country_code_or_422, cursor_of, email_or_422, valid_username_or_422
 
 router = APIRouter()
 
@@ -28,6 +28,7 @@ class SignupRequest(BaseModel):
     password: str = Field(..., description=f"{security.PASSWORD_MIN_CHARS}-{security.PASSWORD_MAX_CHARS} characters")
     country_code: Optional[str] = Field(None, description="ISO 3166-1 alpha-2 code of the user's country")
     user_language: Optional[str] = Field(None, max_length=20, description="e.g. 'en'")
+    email: Optional[str] = Field(None, max_length=320, description="Optional; the daily digest is sent here")
 
 
 class LoginRequest(BaseModel):
@@ -74,13 +75,16 @@ def signup(request: Request, payload: SignupRequest, settings: Settings = Depend
     ip = client_ip(request)
     check_limits(limiters, ip, None)
     username = valid_username_or_422(payload.username)
+    email = email_or_422(payload.email)
     password_hash = security.hash_password(password_or_422(payload.password))
     limiters.ip.fail(f"ip:{ip}")  # every signup counts against the IP, so one client cannot mass-create accounts
     with request.app.state.db.connection() as conn:
         cursor = cursor_of(conn)
         user = db_users.create_user(cursor, username, country_code_or_422(cursor, payload.country_code),
-                                    payload.user_language, password_hash)
+                                    payload.user_language, password_hash, email)
         if user is None:
+            if email and db_users.email_taken(cursor, email):
+                raise HTTPException(status_code=409, detail="email already in use")
             raise HTTPException(status_code=409, detail="username already taken")
         return _open_session(conn, user, settings)
 

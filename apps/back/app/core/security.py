@@ -167,3 +167,19 @@ class AttemptLimiter:
     def reset(self, key: str) -> None:
         with self._lock:
             self._failures.pop(key, None)
+
+
+EMAIL_MAX_CHARS = 254
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def normalize_email(value: str | None) -> str | None:
+    """Trimmed, lower-cased email, or None for blank. Raises ValueError for a malformed address."""
+    if value is None:
+        return None
+    email = value.strip().lower()
+    if not email:
+        return None
+    if len(email) > EMAIL_MAX_CHARS or not _EMAIL_RE.match(email):
+        raise ValueError("invalid email address")
+    return email

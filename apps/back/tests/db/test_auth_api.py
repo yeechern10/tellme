@@ -62,7 +62,8 @@ def login(api, name="ana", password=PASSWORD):
 def test_signup_logs_in_and_hides_the_hash(api, app_db):
     body = signup(api, " Ana ", user_language="en")
     assert body["user"]["username"] == "ana"  # normalized
-    assert set(body["user"]) == {"id", "username", "country_code", "user_language", "created_at"}
+    assert set(body["user"]) == {"id", "username", "country_code", "user_language", "created_at", "email",
+                                 "onboarded_at"}
     expires = datetime.fromisoformat(body["expires_at"])
     assert timedelta(days=29, hours=23) < expires - datetime.now(UTC) <= timedelta(days=30)
     assert api.get("/v1/auth/me", headers=auth(body["token"])).json() == body["user"]
@@ -262,3 +263,12 @@ def test_reads_and_the_dag_endpoint_need_no_login(api):
     assert "security" not in paths["/v1/events"]["get"]
     assert "security" in paths["/v1/jobs"]["post"] and "security" in paths["/v1/jobs:subscriptions"]["post"]
     assert all("security" in op for path, ops in paths.items() if path.startswith("/v1/users/") for op in ops.values())
+
+
+def test_signup_email_is_optional_normalized_and_unique(api):
+    assert signup(api, "ana", email=" Me@X.com ")["user"]["email"] == "me@x.com"
+    assert signup(api, "bob")["user"]["email"] is None
+    taken = api.post("/v1/auth/signup", json={"username": "cyd", "password": PASSWORD, "email": "me@X.COM"})
+    assert taken.status_code == 409 and "email" in taken.json()["detail"]
+    bad = api.post("/v1/auth/signup", json={"username": "dee", "password": PASSWORD, "email": "nope"})
+    assert bad.status_code == 422

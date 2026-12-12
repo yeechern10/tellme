@@ -9,16 +9,23 @@ import psycopg
 from .retrieve import LOCATION_COLUMNS
 from .schema import TABLE_NAMES
 
-USER_COLUMNS = "id, username, country_code, user_language, created_at"
+USER_COLUMNS = "id, username, country_code, user_language, created_at, email, onboarded_at"
 
 
 def create_user(cursor: psycopg.Cursor, username: str, country_code: Optional[str],
-                user_language: Optional[str], password_hash: Optional[str] = None) -> Optional[dict]:
-    """The new user, or None when the username is taken (compared case-insensitively)."""
-    cursor.execute(f"""INSERT INTO {TABLE_NAMES['users']} (username, country_code, user_language, password_hash)
-                       VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING {USER_COLUMNS}""",
-                   (username, country_code, user_language, password_hash))
+                user_language: Optional[str], password_hash: Optional[str] = None,
+                email: Optional[str] = None) -> Optional[dict]:
+    """The new user, or None when the username or the email is taken (both compared case-insensitively)."""
+    cursor.execute(f"""INSERT INTO {TABLE_NAMES['users']}
+                           (username, country_code, user_language, password_hash, email)
+                       VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING {USER_COLUMNS}""",
+                   (username, country_code, user_language, password_hash, email))
     return cursor.fetchone()
+
+
+def email_taken(cursor: psycopg.Cursor, email: str) -> bool:
+    cursor.execute(f"SELECT 1 FROM {TABLE_NAMES['users']} WHERE lower(email) = lower(%s)", (email,))
+    return cursor.fetchone() is not None
 
 
 def get_user(cursor: psycopg.Cursor, user_id: UUID) -> Optional[dict]:
@@ -27,13 +34,30 @@ def get_user(cursor: psycopg.Cursor, user_id: UUID) -> Optional[dict]:
 
 
 def update_user(cursor: psycopg.Cursor, user_id: UUID, fields: dict) -> Optional[dict]:
-    """Set the given columns (username, country_code, user_language). Raises UniqueViolation for a taken name."""
-    allowed = {k: v for k, v in fields.items() if k in ("username", "country_code", "user_language")}
+    """Set the given columns (username, country_code, user_language, email). Raises UniqueViolation for a taken
+    name or email."""
+    allowed = {k: v for k, v in fields.items() if k in ("username", "country_code", "user_language", "email")}
     if not allowed:
         return get_user(cursor, user_id)
     assignments = ", ".join(f"{column} = %({column})s" for column in allowed)
     cursor.execute(f"UPDATE {TABLE_NAMES['users']} SET {assignments} WHERE id = %(id)s RETURNING {USER_COLUMNS}",
                    {**allowed, "id": user_id})
+    return cursor.fetchone()
+
+
+def follow_count(cursor: psycopg.Cursor, user_id: UUID) -> int:
+    """Keywords + locations + companies the user follows."""
+    cursor.execute(f"""SELECT (SELECT count(*) FROM {TABLE_NAMES['user_keywords']} WHERE user_id = %(u)s)
+                            + (SELECT count(*) FROM {TABLE_NAMES['user_locations']} WHERE user_id = %(u)s)
+                            + (SELECT count(*) FROM {TABLE_NAMES['user_companies']} WHERE user_id = %(u)s) AS n""",
+                   {"u": user_id})
+    return cursor.fetchone()["n"]
+
+
+def complete_onboarding(cursor: psycopg.Cursor, user_id: UUID) -> Optional[dict]:
+    """Mark the sign-up interest step done; the first time is kept. Returns the user."""
+    cursor.execute(f"""UPDATE {TABLE_NAMES['users']} SET onboarded_at = COALESCE(onboarded_at, now())
+                       WHERE id = %s RETURNING {USER_COLUMNS}""", (user_id,))
     return cursor.fetchone()
 
 

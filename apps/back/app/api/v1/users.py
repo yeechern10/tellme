@@ -19,7 +19,8 @@ from ...db import users as db_users
 from ...db.insert_record import upsert_company
 from ...db.retrieve import get_locations, list_feed_events
 from ...schemas import CompanyShow, FeedResponse, LocationShow, feed_event_show
-from ..deps import AuthLimiters, Session, current_session, get_limiters, own_user
+from ...core.config import Settings
+from ..deps import AuthLimiters, Session, current_session, get_limiters, get_settings, own_user
 from .events import resolve_location_code
 
 router = APIRouter()
@@ -30,6 +31,7 @@ class UserUpdate(BaseModel):
     username: Optional[str] = Field(None, min_length=1, max_length=100)
     country_code: Optional[str] = None
     user_language: Optional[str] = Field(None, max_length=20)
+    email: Optional[str] = Field(None, max_length=320, description="Empty string or null clears it")
 
 
 class PasswordChange(BaseModel):
@@ -43,6 +45,8 @@ class UserShow(BaseModel):
     country_code: Optional[str] = None
     user_language: Optional[str] = None
     created_at: datetime
+    email: Optional[str] = None
+    onboarded_at: Optional[datetime] = None
 
 
 class KeywordSubscription(BaseModel):
@@ -82,6 +86,13 @@ def country_code_or_422(cursor, code: Optional[str]) -> Optional[str]:
     return normalized
 
 
+def email_or_422(raw: Optional[str]) -> Optional[str]:
+    try:
+        return security.normalize_email(raw)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=f"invalid email address {raw!r}") from e
+
+
 def valid_username_or_422(raw: str) -> str:
     """The normalized username (trimmed, lower case), else a 422 naming the rule it breaks."""
     username = security.normalize_username(raw)
@@ -115,12 +126,26 @@ def update_user(request: Request, user_id: UUID, payload: UserUpdate) -> UserSho
             if fields["username"] is None:
                 raise HTTPException(status_code=422, detail="username cannot be null")
             fields["username"] = valid_username_or_422(fields["username"])
+        if "email" in fields:
+            fields["email"] = email_or_422(fields["email"])
         try:
             with conn.transaction():
                 user = db_users.update_user(cursor, user_id, fields)
         except psycopg.errors.UniqueViolation as e:
-            raise HTTPException(status_code=409, detail="username already taken") from e
+            which = "email already in use" if "email" in (e.diag.constraint_name or "") else "username already taken"
+            raise HTTPException(status_code=409, detail=which) from e
     return UserShow(**user)
+
+
+@router.post("/users/{user_id}/onboarding:complete", response_model=UserShow, dependencies=OWN)
+def complete_onboarding(request: Request, user_id: UUID, settings: Settings = Depends(get_settings)) -> UserShow:
+    """Finish the sign-up interest step: needs at least ONBOARDING_MIN_FOLLOWS follows. Repeating it is a no-op."""
+    with request.app.state.db.connection() as conn:
+        cursor = cursor_of(conn)
+        if db_users.follow_count(cursor, user_id) < settings.ONBOARDING_MIN_FOLLOWS:
+            raise HTTPException(status_code=422, detail=f"follow at least {settings.ONBOARDING_MIN_FOLLOWS} "
+                                                        "keywords, locations or companies first")
+        return UserShow(**db_users.complete_onboarding(cursor, user_id))
 
 
 @router.delete("/users/{user_id}", status_code=204, dependencies=OWN)

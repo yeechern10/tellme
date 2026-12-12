@@ -241,3 +241,26 @@ def test_subscription_job_queries(api, stored):
     assert request.query_list == ["Anthropic", "Nvidia", "California, United States"]
     assert (request.time_range, request.language) == ("pw", "en")
     assert str(submitter) == a
+
+
+def test_email_can_be_changed_and_cleared(api, stored):
+    uid, h = new_user(api, "ana", email="a@x.com")
+    assert api.patch(f"/v1/users/{uid}", json={"email": "B@x.com"}, headers=h).json()["email"] == "b@x.com"
+    assert api.patch(f"/v1/users/{uid}", json={"email": ""}, headers=h).json()["email"] is None
+    new_user(api, "bob", email="bob@x.com")
+    assert api.patch(f"/v1/users/{uid}", json={"email": "BOB@x.com"}, headers=h).status_code == 409
+    assert api.patch(f"/v1/users/{uid}", json={"email": "bad"}, headers=h).status_code == 422
+
+
+def test_onboarding_needs_the_minimum_follows(api, stored):  # ONBOARDING_MIN_FOLLOWS default 3
+    uid, h = new_user(api)
+    assert api.get(f"/v1/users/{uid}", headers=h).json()["onboarded_at"] is None
+    api.put(f"/v1/users/{uid}/keywords/medtop:04", headers=h)
+    api.put(f"/v1/users/{uid}/locations/US", headers=h)
+    short = api.post(f"/v1/users/{uid}/onboarding:complete", headers=h)
+    assert short.status_code == 422 and "3" in short.json()["detail"]
+    api.put(f"/v1/users/{uid}/companies", json={"name": "Nvidia"}, headers=h)
+    first = api.post(f"/v1/users/{uid}/onboarding:complete", headers=h).json()["onboarded_at"]
+    assert first is not None
+    assert api.post(f"/v1/users/{uid}/onboarding:complete", headers=h).json()["onboarded_at"] == first
+    assert api.post(f"/v1/users/{uuid4()}/onboarding:complete", headers=h).status_code == 403
