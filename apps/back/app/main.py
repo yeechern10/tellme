@@ -103,7 +103,7 @@ app = create_app()
 def main():
     uvicorn.run(
         "app.main:app",
-        host="0.0.0.0",
+        host="127.0.0.1",  # loopback only: the API has no authentication (.agent/context.md)
         port=8000,
         reload=True,
         workers=1,

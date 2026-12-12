@@ -4,10 +4,14 @@ from datetime import datetime
 from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
+from ...core.config import Settings
+from ...db.users import subscription_queries
 from ...schemas import EventRequest, EventResponse
+from ..deps import get_settings
 
 router = APIRouter()
 
@@ -42,6 +46,26 @@ def submit_job(request: Request, payload: EventRequest, response: Response) -> J
     if not created:
         response.status_code = 200
     return JobCreated(job_id=job["id"], status=job["status"])
+
+
+class SubscriptionJobRequest(BaseModel):
+    time_range: Literal["pd", "pw", "pm", "py"] = "pd"
+    language: str = "en"
+
+
+@router.post("/jobs:subscriptions", status_code=202, response_model=JobCreated,
+             responses={200: {"model": JobCreated, "description": "The same request is already queued or running"},
+                        422: {"description": "No user follows a company or location"}})
+def submit_subscription_job(request: Request, payload: SubscriptionJobRequest, response: Response,
+                            settings: Settings = Depends(get_settings)) -> JobCreated:
+    """A normal build job whose queries are the companies and locations users follow, most-followed first, at
+    most SUBSCRIPTION_MAX_QUERIES. Each build is paid."""
+    with request.app.state.db.connection() as conn:
+        queries = subscription_queries(conn.cursor(row_factory=dict_row), settings.SUBSCRIPTION_MAX_QUERIES)
+    if not queries:
+        raise HTTPException(status_code=422, detail="no subscribed companies or locations to search for")
+    return submit_job(request, EventRequest(query_list=queries, time_range=payload.time_range,
+                                            language=payload.language), response)
 
 
 @router.get("/jobs/{job_id}", response_model=JobShow)

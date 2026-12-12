@@ -12,10 +12,12 @@ from langfuse import observe
 from psycopg.rows import dict_row
 
 from ..db.connect_db import Database
-from ..db.insert_record import insert_event_article_relationships, insert_events_record
-from ..db.update_record import update_event_summary
-from ..domain import Article, Event
+from ..db.insert_record import insert_event_article_relationships, insert_events_record, upsert_company
+from ..db.retrieve import get_locations
+from ..db.update_record import replace_event_entities, update_event_summary
+from ..domain import Article, Company, Event, Location
 from .agent_runner import AgentStep, run_agent, to_json
+from .outputs.event_summary_result import EventCompany, EventLocation
 from .embedding import embedding_event
 from .tokenizer import TokenizerWrapper, get_model_context_window_size
 
@@ -149,12 +151,26 @@ def event_summary(
             logger.warning(f"No new articles for event {event_id} and no summary yet; summarizing its articles.")
         new_article_ids = event.article_ids
 
+    # Locations and companies as the agent last returned them (prompt v1.1.0+); None until it returns any.
+    locations: Optional[list[EventLocation]] = None
+    companies: Optional[list[EventCompany]] = None
+
     def event_input() -> dict:
+        if locations is None:
+            current_locations = [{"country_code": loc.country_code,
+                                  "subdivision_code": loc.code if loc.kind == "subdivision" else None,
+                                  "name": loc.name} for loc in event.locations.values()]
+        else:
+            current_locations = [loc.model_dump() for loc in locations]
+        current_companies = ([{"name": c.name} for c in event.companies.values()] if companies is None
+                             else [{"name": c.name} for c in companies])
         return {
             "event_title": event.title,
             "current_summary": event.summary,
             "current_confidence_score": event.confidence_score,
             "current_importance_score": event.importance_score,
+            "current_locations": current_locations,
+            "current_companies": current_companies,
         }
 
     # The event part of the message grows by at most one summary (max_output_tokens) between batches.
@@ -195,6 +211,10 @@ def event_summary(
         event.summary = validated.summary
         event.confidence_score = validated.confidence_score
         event.importance_score = validated.importance_score
+        if validated.locations is not None:
+            locations = validated.locations
+        if validated.companies is not None:
+            companies = validated.companies
         if logger:
             logger.debug(f"Event {event_ref} summary after batch {batch_index}/{len(contents)}: {validated.summary}")
 
@@ -212,6 +232,52 @@ def event_summary(
         else:
             update_event_summary(cursor, event, logger=logger)
         insert_event_article_relationships(cursor, event, logger=logger)
+        if locations is not None or companies is not None:
+            if locations is not None:
+                event.locations = resolve_locations(cursor, locations, event_ref, logger)
+            if companies is not None:
+                event.companies = resolve_companies(cursor, companies, event_ref, logger)
+            replace_event_entities(cursor, event)
+
+
+def resolve_locations(cursor, locations: list[EventLocation], event_ref: str,
+                      logger: Optional[Logger] = None) -> dict[str, Location]:
+    """The stored locations the agent named. An unknown subdivision falls back to its country; an unknown
+    country is dropped (logged), like an invented ref."""
+    def clean(code: Optional[str]) -> str:
+        return (code or "").strip().upper()
+
+    known = get_locations(cursor, [c for loc in locations
+                                   for c in (clean(loc.country_code), clean(loc.subdivision_code)) if c])
+    resolved: dict[str, Location] = {}
+    for loc in locations:
+        country, subdivision = clean(loc.country_code), clean(loc.subdivision_code)
+        if subdivision in known and known[subdivision].kind == "subdivision":
+            resolved[subdivision] = known[subdivision]
+            continue
+        if subdivision and logger:
+            logger.warning(f"Event {event_ref}: unknown subdivision {subdivision!r} ({loc.name}); "
+                           f"using its country {country!r}.")
+        if country in known and known[country].kind == "country":
+            resolved[country] = known[country]
+        elif logger:
+            logger.warning(f"Event {event_ref}: unknown country code {country!r} ({loc.name}); ignoring it.")
+    return resolved
+
+
+def resolve_companies(cursor, companies: list[EventCompany], event_ref: str,
+                      logger: Optional[Logger] = None) -> dict[UUID, Company]:
+    """The stored company for each name the agent returned, created when new."""
+    resolved: dict[UUID, Company] = {}
+    for company in companies:
+        try:
+            stored = upsert_company(cursor, company.name, company.aliases, company.ticker, logger=logger)
+        except (ValueError, LookupError) as e:
+            if logger:
+                logger.warning(f"Event {event_ref}: company {company.name!r} skipped: {e}")
+            continue
+        resolved[stored.id] = stored
+    return resolved
 
 
 def _attach_new_articles(event: Event, article_ids: set[UUID], articles_dict: dict[UUID, Article]) -> None:

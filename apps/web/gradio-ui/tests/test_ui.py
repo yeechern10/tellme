@@ -23,6 +23,13 @@ KEYWORDS = [{"source_id": "medtop:04", "label": "economy", "parent_source_id": N
              "path": ["economy"], "event_count": 2},
             {"source_id": "medtop:0401", "label": "interest rates", "parent_source_id": "medtop:04", "depth": 2,
              "path": ["economy", "interest rates"], "event_count": 1}]
+LOCATIONS = [{"code": "US", "name": "United States", "kind": "country", "country_code": "US", "parent_code": None,
+              "subdivision_type": None, "event_count": 3},
+             {"code": "US-CA", "name": "California", "kind": "subdivision", "country_code": "US",
+              "parent_code": "US", "subdivision_type": "State", "event_count": 1}]
+COMPANIES = [{"id": "c1", "name": "Nvidia", "aliases": [], "ticker": "NVDA", "event_count": 2}]
+STORED = {**EVENT, "locations": [{"code": "US-CA", "name": "California", "kind": "subdivision"}],
+          "companies": [{"id": "c1", "name": "Nvidia"}]}
 
 
 @pytest.fixture
@@ -40,6 +47,10 @@ def api():
             return httpx.Response(200, json=EVENT)
         if path == "/v1/keywords":
             return httpx.Response(200, json=KEYWORDS)
+        if path == "/v1/locations":
+            return httpx.Response(200, json=LOCATIONS)
+        if path == "/v1/companies":
+            return httpx.Response(200, json=COMPANIES)
         if path == "/v1/jobs":
             return httpx.Response(202, json={"job_id": "j1", "status": "queued"})
         if path == "/v1/jobs/j1":
@@ -61,6 +72,19 @@ def test_client_sends_only_set_filters_and_reads_responses(api):
     assert client.submit_job(["q"], "pd", "en") == {"job_id": "j1", "status": "queued"}
     assert json.loads(calls[-1].content) == {"query_list": ["q"], "time_range": "pd", "language": "en"}
     assert client.get_job("j1")["status"] == "succeeded"
+    client.list_events(location="US", company="Nvidia")
+    assert dict(calls[-1].url.params) == {"limit": "20", "offset": "0", "location": "US", "company": "Nvidia"}
+    assert client.list_locations() == LOCATIONS and calls[-1].url.params["used"] == "true"
+    assert client.list_companies() == COMPANIES and calls[-1].url.params["used"] == "true"
+
+
+def test_location_and_company_views():
+    assert views.location_choices(LOCATIONS) == [("All locations", ""), ("United States (3)", "US"),
+                                                 (" California (1)", "US-CA")]
+    assert views.company_choices(COMPANIES) == [("All companies", ""), ("Nvidia (2)", "Nvidia")]
+    md = views.event_markdown(STORED)
+    assert "**Locations** California (US-CA)" in md and "**Companies** Nvidia" in md
+    assert "**Locations**" not in views.event_markdown(EVENT)  # build results have no entities
 
 
 def test_client_errors_carry_the_api_detail(api):

@@ -55,8 +55,9 @@ def build_ui(client: TellMeClient) -> gr.Blocks:
             timer.tick(poll, job_id, [job_status, job_results, timer])
         with gr.Tab("Events"):
             gr.Markdown("Browse events already stored in the database: no web search, no LLM calls, no cost. "
-                        "Filter by date, IPTC keyword (includes the keywords below it) and importance, then "
-                        "select a row for its summary, keywords and article links.")
+                        "Filter by date, IPTC keyword (includes the keywords below it), importance, location "
+                        "and company, then select a row for its summary, keywords, places, companies and "
+                        "article links.")
             event_ids = gr.State([])
             offset = gr.State(0)
             with gr.Row():
@@ -66,42 +67,54 @@ def build_ui(client: TellMeClient) -> gr.Blocks:
                                       info="Includes the keywords below it; counts are stored events", scale=2)
                 importance = gr.Slider(0, 1, value=0, step=0.05, label="Minimum importance")
             with gr.Row():
+                location = gr.Dropdown(label="Location", choices=[("All locations", "")], value="", filterable=True,
+                                       info="A country includes its states and provinces")
+                company = gr.Dropdown(label="Company", choices=[("All companies", "")], value="", filterable=True)
+            with gr.Row():
                 search = gr.Button("Search", variant="primary")
                 newer = gr.Button("◀ Newer", size="sm")
                 older = gr.Button("Older ▶", size="sm")
-                refresh_keywords = gr.Button("Reload keywords", size="sm")
+                refresh_keywords = gr.Button("Reload filters", size="sm")
             status = gr.Markdown()
             table = gr.Dataframe(headers=views.EVENT_COLUMNS, interactive=False, wrap=True,
                                  column_widths=["14%", "8%", "50%", "8%", "20%"])
             detail = gr.Markdown("Select an event to see its summary, keywords and articles.")
 
-            def load_keywords():
-                try:
-                    return gr.Dropdown(choices=views.keyword_choices(client.list_keywords(used=True)))
-                except ApiError as exc:
-                    gr.Warning(str(exc))
-                    return gr.Dropdown()
+            def load_filters():
+                dropdowns = []
+                for fetch, choices in ((client.list_keywords, views.keyword_choices),
+                                       (client.list_locations, views.location_choices),
+                                       (client.list_companies, views.company_choices)):
+                    try:
+                        dropdowns.append(gr.Dropdown(choices=choices(fetch(used=True))))
+                    except ApiError as exc:
+                        gr.Warning(str(exc))
+                        dropdowns.append(gr.Dropdown())
+                return tuple(dropdowns)
 
-            def load_events(since_value, until_value, keyword_value, importance_value, page_offset):
+            def load_events(since_value, until_value, keyword_value, importance_value, location_value,
+                            company_value, page_offset):
                 page_offset = max(0, page_offset)
                 try:
                     events = client.list_events(
                         limit=PAGE_SIZE, offset=page_offset,
                         since=views.date_bound(since_value, end_of_day=False),
                         until=views.date_bound(until_value, end_of_day=True),
-                        keyword=keyword_value or None, min_importance=importance_value or None)
+                        keyword=keyword_value or None, min_importance=importance_value or None,
+                        location=location_value or None, company=company_value or None)
                 except (ApiError, ValueError) as exc:
                     return [], [], page_offset, f"⚠️ {exc}"
                 shown = (f"Events {page_offset + 1}–{page_offset + len(events)}" if events
                          else "No events match these filters.")
                 return views.event_rows(events), [e["id"] for e in events], page_offset, shown
 
-            filters = [since, until, keyword, importance]
+            filters = [since, until, keyword, importance, location, company]
             outputs = [table, event_ids, offset, status]
+            dropdowns = [keyword, location, company]
             search.click(lambda *a: load_events(*a, 0), filters, outputs)
             older.click(lambda *a: load_events(*a[:-1], a[-1] + PAGE_SIZE), filters + [offset], outputs)
             newer.click(lambda *a: load_events(*a[:-1], a[-1] - PAGE_SIZE), filters + [offset], outputs)
-            refresh_keywords.click(load_keywords, None, keyword)
+            refresh_keywords.click(load_filters, None, dropdowns)
 
             def show_event(ids, evt: gr.SelectData):
                 row = evt.index[0] if isinstance(evt.index, (list, tuple)) else evt.index
@@ -113,7 +126,7 @@ def build_ui(client: TellMeClient) -> gr.Blocks:
                     return f"⚠️ {exc}"
 
             table.select(show_event, event_ids, detail)
-            demo.load(load_keywords, None, keyword).then(lambda *a: load_events(*a, 0), filters, outputs)
+            demo.load(load_filters, None, dropdowns).then(lambda *a: load_events(*a, 0), filters, outputs)
 
     return demo
 

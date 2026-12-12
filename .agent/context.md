@@ -13,6 +13,7 @@ How the system works (pipeline, agent pattern, prompts, DB) is in the root `CLAU
 | Embeddings | `BAAI/bge-m3` via `langchain-huggingface` (sentence-transformers) |
 | Database | Postgres 18 + pgvector 0.8.7 (`pgvector/pgvector:0.8.7-pg18-trixie`), ltree, psycopg 3 + `psycopg_pool` + `pgvector` (Python adapter) |
 | News search | Brave (`SEARCH_API=brave`; Serper is not implemented) |
+| Reference data | IPTC media topics (`data/iptc_media_topics_with_synonyms.json`); ISO 3166-1/3166-2 locations from `pycountry` (`uv run init-locations`) |
 | Article fetching | cloudscraper + trafilatura |
 | Testing / lint | pytest, pytest-mock, testcontainers (pgvector), ruff; GitHub Actions |
 | Scheduling | Apache Airflow 3.4.0 (LocalExecutor, own Postgres 16) |
@@ -32,8 +33,9 @@ Claude stops and asks before any change that would break one of these.
 
 ## Runtime
 
-- API: `uv run tellme` on `0.0.0.0:8000`, single worker, reload on. Container: `apps/back/docker/Dockerfile` (multi-stage; dependencies installed at build time, CPU-only torch, non-root user `tellme`, uvicorn without reload, healthcheck on `/health`, Hugging Face cache in the `tellme-hf-cache` volume). Compose: API waits for a healthy Postgres; `admin` service (profile `tools`) for `migrate` / `init-keywords`; optional schema-less API user via `APP_DB_USER` / `APP_DB_PASSWORD`.
+- API: `uv run tellme` on `127.0.0.1:8000`, single worker, reload on. Container: `apps/back/docker/Dockerfile` (multi-stage; dependencies installed at build time, CPU-only torch, non-root user `tellme`, uvicorn without reload, healthcheck on `/health`, Hugging Face cache in the `tellme-hf-cache` volume). Compose: API waits for a healthy Postgres; `admin` service (profile `tools`) for `migrate` / `init-keywords`; optional schema-less API user via `APP_DB_USER` / `APP_DB_PASSWORD`.
 - Postgres: port 5432, database `tellme_db`; schema from `apps/back/sql/init.sql` on first container start, then `uv run migrate` applies `sql/migrations/` (tracked in `schema_migrations`). The API holds a connection pool of up to `DB_POOL_MAX_SIZE` (default 6 = `EVENT_CONCURRENCY` 4 + 2) connections, opened at startup (startup fails within 10 s if Postgres is unreachable). Compose reads `POSTGRES_ADMIN` / `POSTGRES_ADMIN_PASSWORD`.
+- **Network boundary:** the API has no authentication (users, subscriptions and paid builds are open to any caller), so it listens on loopback only: standalone binds `127.0.0.1`, compose publishes `127.0.0.1:8000:8000` (inside the container uvicorn still binds `0.0.0.0` for the port mapping). On Docker Desktop, Airflow containers still reach it through `host.docker.internal:8000` in both modes (checked 2026-12-12 with probe servers; a non-loopback host address was refused). On a Linux Docker host, `host-gateway` does not reach host loopback, so the DAG would need the API on the same Docker network. Before exposing either mode to another host, add authentication.
 - UI: `uv run gradio-ui` in `apps/web/gradio-ui`, `127.0.0.1:7860`, API at `TELLME_API_URL` (default `http://localhost:8000`).
 - Airflow: `apps/dags`, UI on `127.0.0.1:8080`, secrets in the git-ignored `apps/dags/.env` (compose refuses to start without them). It calls the API at `TELLME_EVENTS_BUILD_URL` (default `http://host.docker.internal:8000/v1/events:build`) with a 900 s timeout and emails the result over SMTP (`TELLME_EMAIL_*`).
 - The embedding model and tokenizer load at API startup; the first start downloads them from Hugging Face. Embedding runs on CPU (no GPU on the dev machine).
@@ -46,6 +48,7 @@ Claude stops and asks before any change that would break one of these.
 - pytest in `apps/back/tests/`: `unit/` (no network/DB), `db/` and `pipeline/` (fresh pgvector DB per test via testcontainers; Docker required, otherwise skipped). Markers: `characterization`, `target`, `db`. Ruff on a narrow rule set (`E4,E7,E9,F,B`), configured in `apps/back/pyproject.toml`.
 - CI: `.github/workflows/backend-ci.yml` runs ruff and pytest on pushes/PRs that touch `apps/back`; `ui-ci.yml` does the same for `apps/web/gradio-ui` (its tests fake the API, no backend or Docker).
 - Hard-constraint guards in tests: prompt-file hash manifest (`tests/unit/prompt_hashes.json`), settings fallbacks, no DB UUIDs in any LLM message, judgers queued but not run before the pipeline returns.
+- Locations, companies and subscriptions: `tests/unit/test_locations_companies.py` (name normalization, summary output schema, ISO list), `tests/db/test_locations_companies.py` (location sync, company identity incl. alias collisions and concurrent upserts), `tests/db/test_users_feed_api.py` (users, subscriptions, feed, filters, counts, `jobs:subscriptions`), `tests/pipeline/test_entities_pipeline.py` (the summary step stores them). The fake summary LLM returns places and companies from `loc:US-CA` / `co:Name` markers in article text.
 - `apps/back/tests/smoke_event_api.py` (`uv run test-event-api --num N`): smoke test that POSTs random leaf keywords from the DB to a running server and prints the result.
 - `apps/back/tests/*.ipynb`, `notebook/langfuse.ipynb`: manual exploration.
 - Agent quality is measured by the background LLM judgers (Langfuse score `overall_score`) and by retry counts (`total_attempts`). `uv run baseline` (`apps/back/tools/baseline.py`) replays a recorded search/fetch sample with live LLMs into a throwaway `tellme_baseline` DB and writes metrics to `apps/back/baselines/results/`; `uv run baseline compare <before.json> <after.json>` prints them side by side (since Phase 4 the summary and keyword stage times are summed over event threads, not wall time; total latency is wall time) and stars changes outside the before run range; samples stay local (`baselines/samples/`, git-ignored).
@@ -101,6 +104,7 @@ Notes on comparability:
 - B3's result file says `e2b90fa (dirty)`: Phase 7 files were edited while it ran; the pipeline code it imported at start was `e2b90fa`.
 - Event stage before B3 is derived (wall time minus the stages that ran one after another before it); from B3 on it is measured (`process_events` stage).
 - Summary judger scores are not strictly comparable between B0 and later runs: the summary input changed in Phase 1.
+- Summary judger scores are not comparable across summary agent v1.0.0 / judger v3.0.0 and agent v1.1.0 / judger v3.1.0 (2026-12-12: the agent also returns locations and companies, the judger scores them). A B4 run on the same sample is needed before comparing summary scores, tokens or latency with B3; not run yet.
 - B2 ran before commit `9857623`: in B2, the second uncertain-review call of a run could not see events the first one created, so B2 may count a few duplicate events (one run had three events for one Nvidia 10-Q filing).
 
 ### What the evals support (for future decisions)

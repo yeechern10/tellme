@@ -33,8 +33,10 @@ def test_summary_receives_the_json_its_prompt_documents(app_db, keywords, settin
     for payload in inputs:
         assert set(payload) == {"event", "articles"}
         assert set(payload["event"]) == {"event_title", "current_summary", "current_confidence_score",
-                                         "current_importance_score"}
+                                         "current_importance_score", "current_locations",
+                                         "current_companies"}  # prompt v1.1.0
         assert payload["event"]["current_summary"] is None
+        assert payload["event"]["current_locations"] == payload["event"]["current_companies"] == []
         for article in payload["articles"]:
             assert set(article) == {"article_title", "article_source", "article_published_at", "article_content",
                                     "content_truncated"}

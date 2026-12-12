@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 from tqdm import tqdm
 
 from ..db.connect_db import Database, DirectDatabase
-from ..db.retrieve import get_articles_events, get_event_keywords, get_similar_articles
+from ..db.retrieve import get_articles_events, get_event_keywords, get_similar_articles, load_event_entities
 from ..db.update_record import mark_articles_discarded
 from ..domain import Article, Event, Keyword
 from ..llm.agent_runner import PipelineSteps
@@ -97,6 +97,8 @@ def load_context(state: PipelineState, db: Database, logger: Logger) -> None:
         # Load their keyword relationships so the API can serialize them fully.
         for event_id in state.existing_event_ids:
             get_event_keywords(cursor, state.events[event_id], state.keywords, logger=logger)
+        # Any stored event may be updated in this run; its summary step starts from its current entities.
+        load_event_entities(cursor, state.events.values())
 
     state.same_batch_event_ids.update(state.existing_event_ids)
     for event_id in state.events:

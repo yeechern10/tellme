@@ -24,6 +24,20 @@ def keyword_choices(nodes: list[dict]) -> list[tuple[str, str]]:
     return choices
 
 
+def location_choices(nodes: list[dict]) -> list[tuple[str, str]]:
+    """Dropdown entries (label, code): each country, then its subdivisions indented, with event counts."""
+    choices = [("All locations", "")]
+    for node in nodes:
+        indent = " " if node["kind"] == "subdivision" else ""
+        choices.append((f"{indent}{node['name']} ({node['event_count']})", node["code"]))
+    return choices
+
+
+def company_choices(nodes: list[dict]) -> list[tuple[str, str]]:
+    """Dropdown entries (label, name) in the API's order (most events first), with event counts."""
+    return [("All companies", "")] + [(f"{n['name']} ({n['event_count']})", n["name"]) for n in nodes]
+
+
 def date_bound(day: Optional[str], end_of_day: bool) -> Optional[str]:
     """A picked date (YYYY-MM-DD, or a datetime string) as an inclusive UTC bound for the API."""
     if not day:
@@ -50,6 +64,10 @@ def event_markdown(event: dict) -> str:
              f"**Importance** {event['importance_score']:.2f} · **Published** "
              + (_date(start) if start == end else f"{_date(start)} – {_date(end)}"), "",
              event["summary"], ""]
+    if event.get("locations"):
+        lines += ["**Locations** " + ", ".join(f"{loc['name']} ({loc['code']})" for loc in event["locations"]), ""]
+    if event.get("companies"):
+        lines += ["**Companies** " + ", ".join(c["name"] for c in event["companies"]), ""]
     if event["keywords"]:
         lines += ["### Keywords", ""] + [f"- {' › '.join(k['path'])}" for k in event["keywords"]] + [""]
     lines += [f"### Articles ({len(event['articles'])})", ""]

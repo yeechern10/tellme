@@ -69,6 +69,26 @@ class Article:
     similar_article_ids: set[UUID] = Field(default_factory=set, description="The UUIDs of the similar articles associated with the article")
 
 
+@dataclass(slots=True, config=ConfigDict(extra="ignore"))
+class Location:
+    """An ISO 3166-1 country ('US') or ISO 3166-2 subdivision ('US-CA')."""
+    code: Annotated[str, Field(description="ISO code: 'US' or 'US-CA'")]
+    name: Annotated[str, Field(description="Display name")]
+    kind: Literal["country", "subdivision"]
+    country_code: Annotated[str, Field(description="The country's ISO 3166-1 alpha-2 code")]
+    parent_code: Optional[str] = Field(None, description="The country's code for a subdivision; None for a country")
+    subdivision_type: Optional[str] = Field(None, description="e.g. 'State', 'Province'")
+
+
+@dataclass(slots=True, config=ConfigDict(extra="ignore"))
+class Company:
+    name: Annotated[str, Field(description="The canonical company name")]
+    id: Optional[UUID] = Field(None, description="The UUID of the company")
+    normalized_name: Optional[str] = Field(None, description="normalize_company_name(name)")
+    aliases: Annotated[list[str], BeforeValidator(lambda v: [] if v is None else v)] = Field(default_factory=list)
+    ticker: Optional[str] = Field(None, description="The stock ticker, if known")
+
+
 @dataclass(slots=True, config=ConfigDict(extra="ignore"))  # Ignore extra fields not defined in the model
 class Event:
     # required fields
@@ -89,7 +109,9 @@ class Event:
     articles: dict[UUID, Article] = Field(default_factory=dict, description="The articles associated with the event")
     new_article_ids: set[UUID] = Field(default_factory=set, description="The UUIDs of the new articles assigned to the event")
     keywords: dict[UUID, tuple[Keyword, float]] = Field(default_factory=dict, description="The keywords associated with the event and their relevance scores")
-    
+    locations: dict[str, Location] = Field(default_factory=dict, description="Where the event happens, by ISO code")
+    companies: dict[UUID, Company] = Field(default_factory=dict, description="Companies involved in the event")
+
     @property
     def published_at_range(self) -> Optional[tuple[datetime, datetime]]:
         if self.published_at_range_start and self.published_at_range_end:

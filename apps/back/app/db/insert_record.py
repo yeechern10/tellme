@@ -2,10 +2,11 @@ from psycopg import Connection, Cursor
 from psycopg import errors
 from psycopg.rows import dict_row
 import uuid
-from typing import Optional
+from typing import Iterable, Optional
 from logging import Logger
 
-from ..domain import Article, Event
+from ..domain import Article, Company, Event
+from ..domain.companies import normalize_company_name
 from .schema import TABLE_FIELDS
 from ..db.schema import TABLE_NAMES
 
@@ -108,6 +109,85 @@ def insert_articles_record(
     inserted = returned_article.pop('inserted')
     returned_article['embedded'] = True if returned_article.pop('embedding') is not None else False
     return Article(**returned_article), inserted
+
+
+COMPANY_COLUMNS = "id, name, normalized_name, aliases, ticker"
+
+
+def find_company(cursor: Cursor, name: str) -> Optional[Company]:
+    """The company whose normalized name is `name`'s, else the one company with it as an alias, else None.
+    Raises LookupError when several companies share the alias (upsert_company prevents that)."""
+    normalized = normalize_company_name(name)
+    if not normalized:
+        return None
+    cursor.execute(f"SELECT {COMPANY_COLUMNS} FROM {TABLE_NAMES['companies']} WHERE normalized_name = %s",
+                   (normalized,))
+    row = cursor.fetchone()
+    if row:
+        return Company(**row)
+    cursor.execute(f"SELECT {COMPANY_COLUMNS} FROM {TABLE_NAMES['companies']} WHERE %s = ANY(normalized_aliases)",
+                   (normalized,))
+    rows = cursor.fetchall()
+    if len(rows) > 1:
+        raise LookupError(f"Company name {name!r} is an alias of {len(rows)} companies: "
+                          f"{', '.join(r['name'] for r in rows)}")
+    return Company(**rows[0]) if rows else None
+
+
+def upsert_company(
+    cursor: Cursor,
+    name: str,
+    aliases: Iterable[str] = (),
+    ticker: Optional[str] = None,
+    logger: Optional[Logger] = None,
+) -> Company:
+    """The company named `name` (by normalized name, then by alias), created if there is none.
+
+    New aliases are added only when no other company owns them as a name or alias (otherwise logged and
+    skipped), so an alias always resolves to one company. A ticker is set only when the company has none.
+    Company writes are serialized by a transaction-level advisory lock; `cursor` needs a dict_row factory.
+    Raises ValueError for a name with no letters or digits."""
+    normalized = normalize_company_name(name)
+    if not normalized:
+        raise ValueError(f"Not a company name: {name!r}")
+    ticker = (ticker or "").strip().upper() or None
+    table = TABLE_NAMES['companies']
+    with cursor.connection.transaction():
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtext('tellme.companies'))")
+        company = find_company(cursor, name)
+        if company is None:
+            cursor.execute(f"INSERT INTO {table} (name, normalized_name, ticker) VALUES (%s, %s, %s) "
+                           f"RETURNING {COMPANY_COLUMNS}", (name.strip(), normalized, ticker))
+            company = Company(**cursor.fetchone())
+        elif ticker and company.ticker and ticker != company.ticker and logger:
+            logger.warning(f"Company {company.name!r} keeps ticker {company.ticker}; ignoring {ticker}.")
+
+        cursor.execute(f"SELECT normalized_aliases FROM {table} WHERE id = %s", (company.id,))
+        owned = set(cursor.fetchone()['normalized_aliases'])
+        new_aliases, new_normalized = [], []
+        for alias in aliases:
+            alias_norm = normalize_company_name(alias)
+            if not alias_norm or alias_norm == company.normalized_name or alias_norm in owned:
+                continue
+            cursor.execute(f"""SELECT name FROM {table} WHERE id <> %s
+                               AND (normalized_name = %s OR %s = ANY(normalized_aliases))""",
+                           (company.id, alias_norm, alias_norm))
+            other = cursor.fetchone()
+            if other:
+                if logger:
+                    logger.warning(f"Alias {alias!r} of {company.name!r} belongs to {other['name']!r}; skipped.")
+                continue
+            owned.add(alias_norm)
+            new_aliases.append(alias.strip())
+            new_normalized.append(alias_norm)
+
+        if new_aliases or (ticker and not company.ticker):
+            cursor.execute(f"""UPDATE {table}
+                SET aliases = aliases || %s::text[], normalized_aliases = normalized_aliases || %s::text[],
+                    ticker = COALESCE(ticker, %s), last_updated = now()
+                WHERE id = %s RETURNING {COMPANY_COLUMNS}""", (new_aliases, new_normalized, ticker, company.id))
+            company = Company(**cursor.fetchone())
+    return company
 
 
 def insert_events_record(

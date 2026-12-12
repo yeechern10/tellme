@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
-from typing import ClassVar, Literal, Optional
-from pydantic import SecretStr, field_validator, ValidationInfo, model_validator
+from typing import Annotated, ClassVar, Literal, Optional
+from pydantic import Field, SecretStr, field_validator, ValidationInfo, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 import logging
 import re
@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     FETCH_TOTAL_TIMEOUT_SECONDS: float = 180  # pages not fetched by then count as failed
     JOB_WORKERS: int = 1  # build jobs (POST /v1/jobs) run at once; more wait as queued
     JOB_RETENTION_DAYS: int = 30  # finished jobs older than this are deleted at startup
+    # POST /v1/jobs:subscriptions searches at most this many subscribed companies/locations (EventRequest allows 20)
+    SUBSCRIPTION_MAX_QUERIES: Annotated[int, Field(ge=1, le=20)] = 20
     AGENT_TEMPERATURE: float = 0.2  # extraction and classification: little variation wanted
     JUDGER_TEMPERATURE: float = 0.0  # scores should be repeatable
     AGENT_SOURCE: str = "deepseek"

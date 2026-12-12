@@ -16,9 +16,11 @@
   "event_resolution_judger/v3.0.0.txt": "1a80cbf5636e158d4c6b0106b9c89d5d32bdf6e3ac8871b4f62fd74a43b840a5",
   "event_summary_agent/deprecated 2.0.0.txt": "7f12608e21d3bf4a869b6096b555a1f9086e4b3e09177d471600ec6c48367b95",
   "event_summary_agent/v1.0.0.txt": "fceaea1042da264c1df6340a614815d56e066bb43dba01ee5ceb451fe5249663",
+  "event_summary_agent/v1.1.0.txt": "3fcba1d852d34f409427a670e416c97022b248b12f32a003359da4e5948495fd",
   "event_summary_judger/v1.0.0.txt": "93b0a4730945504d0a7b83b1300b99fdef7844edc037df2654794241f8a1c348",
   "event_summary_judger/v2.0.0.txt": "55e3f46fc0bf1171eec28f2a1cbcd9bbcdb03ad4222b4a0f5f5a85b2d6f7869c",
   "event_summary_judger/v3.0.0.txt": "070f8b74646437674950514f12fe047c4842e05486988adec097569340fde676",
+  "event_summary_judger/v3.1.0.txt": "0d4159a0da79dd6aa475a491b74d76df6fa03c7eecd55a96b72bb4e884a7d26a",
   "uncertain_resolution_agent/v1.0.0.txt": "10f5040e9cb8bc83c81455d12eacf2e706cc9e529c55ed09a365f9081645061e",
   "uncertain_resolution_judger/v1.0.0.txt": "d7587b0687d51893d134766c52f598f236ae2c74a9fc01c8704347a8a848dddd"
 }

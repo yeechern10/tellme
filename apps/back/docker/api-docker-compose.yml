@@ -14,7 +14,7 @@ services:
     container_name: tellme-api
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"  # host loopback only: the API has no authentication
     env_file:
       - ../.env
     environment:

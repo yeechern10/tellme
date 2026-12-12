@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, PlainSerializer
-from typing import Any, Annotated
+from typing import Any, Annotated, Literal
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -37,14 +37,53 @@ class EventResponse(BaseModel):
     events: list[EventShow] = Field(..., description="The list of events returned in the response")
 
 
-# Stored events (GET /v1/events, GET /v1/events/{id}) carry their id so a client can open one. The build
-# response (POST /v1/events:build, the DAG's contract) keeps EventShow unchanged.
+class LocationShow(BaseModel):
+    code: str = Field(..., description="ISO 3166-1 alpha-2 ('US') or ISO 3166-2 ('US-CA') code")
+    name: str
+    kind: Literal["country", "subdivision"]
+
+
+class CompanyShow(BaseModel):
+    id: UUID
+    name: str
+
+
+# Stored events (GET /v1/events, GET /v1/events/{id}) carry their id so a client can open one, and their
+# locations and companies. The build response (POST /v1/events:build, the DAG's contract) keeps EventShow unchanged.
 class StoredEventShow(EventShow):
     id: UUID = Field(..., description="The event's id, for GET /v1/events/{id}")
+    locations: list[LocationShow] = Field(default_factory=list, description="Where the event happens")
+    companies: list[CompanyShow] = Field(default_factory=list, description="Companies involved in the event")
 
 
 class StoredEventResponse(BaseModel):
     events: list[StoredEventShow] = Field(..., description="Stored events, newest last-published first")
+
+
+class FeedMatch(BaseModel):
+    type: Literal["keyword", "location", "company"]
+    label: str = Field(..., description="The subscribed keyword's label, location's name or company's name")
+
+
+class FeedEventShow(StoredEventShow):
+    matched_by: list[FeedMatch] = Field(..., description="The user's subscriptions this event matches")
+
+
+class FeedResponse(BaseModel):
+    events: list[FeedEventShow]
+
+
+class LocationNode(LocationShow):
+    country_code: str
+    parent_code: str | None = Field(None, description="The country's code for a subdivision")
+    subdivision_type: str | None = None
+    event_count: int = Field(..., description="Stored events the location filter returns for it")
+
+
+class CompanyNode(CompanyShow):
+    aliases: list[str] = Field(default_factory=list)
+    ticker: str | None = None
+    event_count: int = Field(..., description="Stored events tagged with this company")
 
 
 class KeywordNode(BaseModel):
@@ -82,8 +121,19 @@ def build_event_response(events: list[Event]) -> EventResponse:
     return EventResponse(events=[_event_fields(event) for event in events])
 
 
+def _entity_fields(event: Event) -> dict:
+    return {
+        "locations": [LocationShow(code=loc.code, name=loc.name, kind=loc.kind) for loc in event.locations.values()],
+        "companies": [CompanyShow(id=c.id, name=c.name) for c in event.companies.values()],
+    }
+
+
 def stored_event_show(event: Event) -> StoredEventShow:
-    return StoredEventShow(id=event.id, **_event_fields(event))
+    return StoredEventShow(id=event.id, **_event_fields(event), **_entity_fields(event))
+
+
+def feed_event_show(event: Event, matched_by: list[dict]) -> FeedEventShow:
+    return FeedEventShow(id=event.id, **_event_fields(event), **_entity_fields(event), matched_by=matched_by)
 
 
 def build_keyword_nodes(rows: list[dict]) -> list[KeywordNode]:

@@ -102,6 +102,19 @@ def update_event_summary(
         if logger:
             logger.error(f"Unexpected error occurred while updating event summary: {e}")
             
+def replace_event_entities(cursor: Cursor, event: Event) -> None:
+    """Make the stored locations and companies of the event exactly `event.locations` / `event.companies`."""
+    with cursor.connection.transaction():
+        cursor.execute(f"DELETE FROM {TABLE_NAMES['event_locations']} WHERE event_id = %s", (event.id,))
+        cursor.execute(f"DELETE FROM {TABLE_NAMES['event_companies']} WHERE event_id = %s", (event.id,))
+        if event.locations:
+            cursor.executemany(f"INSERT INTO {TABLE_NAMES['event_locations']} (event_id, location_code) VALUES (%s, %s)",
+                               [(event.id, code) for code in event.locations])
+        if event.companies:
+            cursor.executemany(f"INSERT INTO {TABLE_NAMES['event_companies']} (event_id, company_id) VALUES (%s, %s)",
+                               [(event.id, company_id) for company_id in event.companies])
+
+
 def mark_articles_discarded(conn: Connection, articles: list[Article], logger: Optional[Logger] = None) -> None:
     """Persist the grouping agent's non-event verdicts, so later runs skip these articles."""
     with conn.transaction():

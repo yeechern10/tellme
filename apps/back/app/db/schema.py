@@ -8,6 +8,12 @@ TABLE_NAMES = {
     "user_event_interactions": "user_event_interactions",
     "event_article_relationships": "event_article_relationships",
     "event_keyword_relationships": "event_keyword_relationships",
+    "locations": "locations",
+    "companies": "companies",
+    "event_locations": "event_locations",
+    "event_companies": "event_companies",
+    "user_locations": "user_locations",
+    "user_companies": "user_companies",
 }
 
 TABLE_FIELDS = {

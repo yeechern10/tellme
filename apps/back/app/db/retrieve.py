@@ -12,7 +12,8 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import dict_row
 
-from ..domain import Article, Event, Keyword
+from ..domain import Article, Company, Event, Keyword, Location
+from ..domain.companies import normalize_company_name
 from ..domain.entities import _parse_embedding
 from .connect_db import DirectDatabase
 from .schema import TABLE_FIELDS, TABLE_NAMES
@@ -196,13 +197,45 @@ def get_event_similar_keywords(
     return keyword_ids
 
 
+LOCATION_COLUMNS = "l.code, l.name, l.kind, l.country_code, l.parent_code, l.subdivision_type"
+_COMPANY_COLUMNS = "c.id, c.name, c.normalized_name, c.aliases, c.ticker"
+
+
+def get_locations(cursor: psycopg.Cursor, codes: Iterable[str]) -> dict[str, Location]:
+    """The stored locations among `codes`, by code (unknown codes are absent)."""
+    codes = sorted(set(codes))
+    if not codes:
+        return {}
+    cursor.execute(f"SELECT {LOCATION_COLUMNS} FROM {TABLE_NAMES['locations']} AS l WHERE l.code = ANY(%s)", (codes,))
+    return {row['code']: Location(**row) for row in cursor.fetchall()}
+
+
+def load_event_entities(cursor: psycopg.Cursor, events: Iterable[Event]) -> None:
+    """Set the stored locations and companies on each stored event. Two queries for any number of events."""
+    by_id = {e.id: e for e in events if e.id is not None}
+    if not by_id:
+        return
+    cursor.execute(f"""SELECT el.event_id, {LOCATION_COLUMNS} FROM {TABLE_NAMES['event_locations']} AS el
+                       JOIN {TABLE_NAMES['locations']} AS l ON l.code = el.location_code
+                       WHERE el.event_id = ANY(%s) ORDER BY l.kind, l.name""", (list(by_id),))
+    for row in cursor.fetchall():
+        event = by_id[row.pop('event_id')]
+        event.locations[row['code']] = Location(**row)
+    cursor.execute(f"""SELECT ec.event_id, {_COMPANY_COLUMNS} FROM {TABLE_NAMES['event_companies']} AS ec
+                       JOIN {TABLE_NAMES['companies']} AS c ON c.id = ec.company_id
+                       WHERE ec.event_id = ANY(%s) ORDER BY c.name""", (list(by_id),))
+    for row in cursor.fetchall():
+        event = by_id[row.pop('event_id')]
+        event.companies[row['id']] = Company(**row)
+
+
 # Events the API lists: summarized and dated (an event still being written has neither).
 _LISTABLE = """e.summary IS NOT NULL AND e.importance_score IS NOT NULL
           AND e.published_at_range_start IS NOT NULL AND e.published_at_range_end IS NOT NULL"""
 
 
 def _events_with_details(cursor: psycopg.Cursor, ids: list[UUID]) -> list[Event]:
-    """The events in `ids` order, with their articles (no text) and keywords."""
+    """The events in `ids` order, with their articles (no text), keywords, locations and companies."""
     events: dict[UUID, Event] = {}
     load_events(cursor, ids, events)
     article_ids = list({a for e in events.values() for a in e.article_ids})
@@ -215,7 +248,14 @@ def _events_with_details(cursor: psycopg.Cursor, ids: list[UUID]) -> list[Event]
                          key=lambda a: (a.published_at is None, a.published_at or datetime.min, a.link))
         event.articles = {a.id: a for a in ordered}
         get_event_keywords(cursor, event, keywords)
+    load_event_entities(cursor, events.values())
     return [events[i] for i in ids]
+
+
+_COMMON_FILTERS = """
+          AND (%(since)s::timestamptz IS NULL OR e.published_at_range_end >= %(since)s::timestamptz)
+          AND (%(until)s::timestamptz IS NULL OR e.published_at_range_end <= %(until)s::timestamptz)
+          AND (%(min_importance)s::real IS NULL OR e.importance_score >= %(min_importance)s::real)"""
 
 
 def list_recent_events(
@@ -226,27 +266,129 @@ def list_recent_events(
     keyword: Optional[str] = None,
     min_importance: Optional[float] = None,
     offset: int = 0,
+    location: Optional[str] = None,
+    company_id: Optional[UUID] = None,
 ) -> list[Event]:
-    """Stored, summarized events, newest last-published first, with their articles and keywords.
+    """Stored, summarized events, newest last-published first, with their articles, keywords, locations and
+    companies.
 
     `since` / `until` bound the event's last publication time. `keyword` is a keyword `source_id`: events tagged
-    with it or with any keyword below it in the tree. Articles are listed oldest first."""
+    with it or with any keyword below it in the tree. `location` is an ISO code: a country matches events tagged
+    with the country or any of its subdivisions; a subdivision matches only itself. `company_id` matches events
+    tagged with that company. Articles are listed oldest first."""
     cursor.execute(f"""
         SELECT e.id FROM {TABLE_NAMES['events']} AS e
-        WHERE {_LISTABLE}
-          AND (%(since)s::timestamptz IS NULL OR e.published_at_range_end >= %(since)s::timestamptz)
-          AND (%(until)s::timestamptz IS NULL OR e.published_at_range_end <= %(until)s::timestamptz)
-          AND (%(min_importance)s::real IS NULL OR e.importance_score >= %(min_importance)s::real)
+        WHERE {_LISTABLE} {_COMMON_FILTERS}
           AND (%(keyword)s::text IS NULL OR EXISTS (
                 SELECT 1 FROM {TABLE_NAMES['event_keyword_relationships']} AS ekr
                 JOIN {TABLE_NAMES['keywords']} AS k ON k.id = ekr.keyword_id
                 WHERE ekr.event_id = e.id
                   AND k.path <@ (SELECT path FROM {TABLE_NAMES['keywords']} WHERE source_id = %(keyword)s::text)))
+          AND (%(location)s::text IS NULL OR EXISTS (
+                SELECT 1 FROM {TABLE_NAMES['event_locations']} AS el
+                JOIN {TABLE_NAMES['locations']} AS l ON l.code = el.location_code
+                WHERE el.event_id = e.id AND (l.code = %(location)s::text OR l.parent_code = %(location)s::text)))
+          AND (%(company_id)s::uuid IS NULL OR EXISTS (
+                SELECT 1 FROM {TABLE_NAMES['event_companies']} AS ec
+                WHERE ec.event_id = e.id AND ec.company_id = %(company_id)s::uuid))
         ORDER BY e.published_at_range_end DESC, e.id
         LIMIT %(limit)s OFFSET %(offset)s""",
         {"since": since, "until": until, "min_importance": min_importance, "keyword": keyword,
-         "limit": limit, "offset": offset})
+         "location": location, "company_id": company_id, "limit": limit, "offset": offset})
     return _events_with_details(cursor, [row['id'] for row in cursor.fetchall()])
+
+
+def list_feed_events(
+    cursor: psycopg.Cursor,
+    user_id: UUID,
+    limit: int = 20,
+    since: Optional[datetime] = None,
+    until: Optional[datetime] = None,
+    min_importance: Optional[float] = None,
+    offset: int = 0,
+) -> list[tuple[Event, list[dict]]]:
+    """Stored events matching any of the user's subscriptions, ordered like list_recent_events, each with the
+    subscriptions it matched: [{"type", "label"}], one per subscription, sorted by type then label.
+
+    A keyword subscription covers the keywords below it; a country subscription covers its subdivisions; a
+    subdivision subscription matches only itself."""
+    cursor.execute(f"""
+        WITH matches AS (
+            SELECT ekr.event_id, 'keyword' AS type, sub.source_id AS sub_key, sub.label
+            FROM {TABLE_NAMES['user_keywords']} AS uk
+            JOIN {TABLE_NAMES['keywords']} AS sub ON sub.id = uk.keyword_id
+            JOIN {TABLE_NAMES['keywords']} AS k ON k.path <@ sub.path
+            JOIN {TABLE_NAMES['event_keyword_relationships']} AS ekr ON ekr.keyword_id = k.id
+            WHERE uk.user_id = %(user_id)s
+          UNION
+            SELECT el.event_id, 'location', sub.code, sub.name
+            FROM {TABLE_NAMES['user_locations']} AS ul
+            JOIN {TABLE_NAMES['locations']} AS sub ON sub.code = ul.location_code
+            JOIN {TABLE_NAMES['locations']} AS l ON l.code = sub.code OR l.parent_code = sub.code
+            JOIN {TABLE_NAMES['event_locations']} AS el ON el.location_code = l.code
+            WHERE ul.user_id = %(user_id)s
+          UNION
+            SELECT ec.event_id, 'company', c.id::text, c.name
+            FROM {TABLE_NAMES['user_companies']} AS uc
+            JOIN {TABLE_NAMES['companies']} AS c ON c.id = uc.company_id
+            JOIN {TABLE_NAMES['event_companies']} AS ec ON ec.company_id = c.id
+            WHERE uc.user_id = %(user_id)s)
+        SELECT e.id, array_agg(m.type ORDER BY m.type, m.label, m.sub_key) AS types,
+               array_agg(m.label ORDER BY m.type, m.label, m.sub_key) AS labels
+        FROM {TABLE_NAMES['events']} AS e
+        JOIN matches AS m ON m.event_id = e.id
+        WHERE {_LISTABLE} {_COMMON_FILTERS}
+        GROUP BY e.id, e.published_at_range_end
+        ORDER BY e.published_at_range_end DESC, e.id
+        LIMIT %(limit)s OFFSET %(offset)s""",
+        {"user_id": user_id, "since": since, "until": until, "min_importance": min_importance,
+         "limit": limit, "offset": offset})
+    rows = cursor.fetchall()
+    events = _events_with_details(cursor, [row['id'] for row in rows])
+    return [(event, [{"type": t, "label": label} for t, label in zip(row['types'], row['labels'], strict=True)])
+            for event, row in zip(events, rows, strict=True)]
+
+
+def list_locations(cursor: psycopg.Cursor, used: bool = False) -> list[dict]:
+    """Every location (or only those with listable events), each country followed by its subdivisions, with the
+    number of distinct listable events the location filter returns for it."""
+    cursor.execute(f"""
+        WITH counts AS (
+            SELECT target.code, count(DISTINCT el.event_id) AS event_count
+            FROM {TABLE_NAMES['event_locations']} AS el
+            JOIN {TABLE_NAMES['events']} AS e ON e.id = el.event_id AND {_LISTABLE}
+            JOIN {TABLE_NAMES['locations']} AS l ON l.code = el.location_code
+            JOIN {TABLE_NAMES['locations']} AS target ON target.code = l.code OR target.code = l.parent_code
+            GROUP BY target.code)
+        SELECT {LOCATION_COLUMNS}, COALESCE(counts.event_count, 0) AS event_count
+        FROM {TABLE_NAMES['locations']} AS l
+        JOIN {TABLE_NAMES['locations']} AS country ON country.code = l.country_code
+        LEFT JOIN counts ON counts.code = l.code
+        WHERE NOT %(used)s OR counts.event_count > 0
+        ORDER BY country.name, country.code, l.kind = 'subdivision', l.name, l.code""", {"used": used})
+    return cursor.fetchall()
+
+
+def list_companies(cursor: psycopg.Cursor, query: Optional[str] = None, used: bool = False,
+                   limit: int = 100) -> list[dict]:
+    """Companies whose normalized name or an alias contains the normalized `query`, most events first, with the
+    number of listable events tagged with each."""
+    normalized = normalize_company_name(query) if query else None
+    cursor.execute(f"""
+        WITH counts AS (
+            SELECT ec.company_id, count(DISTINCT ec.event_id) AS event_count
+            FROM {TABLE_NAMES['event_companies']} AS ec
+            JOIN {TABLE_NAMES['events']} AS e ON e.id = ec.event_id AND {_LISTABLE}
+            GROUP BY ec.company_id)
+        SELECT c.id, c.name, c.aliases, c.ticker, COALESCE(counts.event_count, 0) AS event_count
+        FROM {TABLE_NAMES['companies']} AS c
+        LEFT JOIN counts ON counts.company_id = c.id
+        WHERE (NOT %(used)s OR counts.event_count > 0)
+          AND (%(q)s::text IS NULL OR strpos(c.normalized_name, %(q)s::text) > 0
+               OR EXISTS (SELECT 1 FROM unnest(c.normalized_aliases) AS a WHERE strpos(a, %(q)s::text) > 0))
+        ORDER BY COALESCE(counts.event_count, 0) DESC, c.name, c.id
+        LIMIT %(limit)s""", {"used": used, "q": normalized or None, "limit": limit})
+    return cursor.fetchall()
 
 
 def get_stored_event(cursor: psycopg.Cursor, event_id: UUID) -> Optional[Event]:

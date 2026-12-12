@@ -113,6 +113,10 @@ class FakeWeb:
         return "failed: not found", False
 
 
+LOC_MARKER = re.compile(r"\bloc:([A-Z]{2}(?:-[A-Z0-9]+)?)")
+COMPANY_MARKER = re.compile(r"\bco:(\w+)")
+
+
 def _titled(topic: str) -> str:
     return f"{topic.capitalize()} event"
 
@@ -183,11 +187,27 @@ def _respond(schema, text: str):
         payload = json.loads(text)
         topic = topic_of(payload["event"]["event_title"] + " " + text) or "misc"
         n = len(payload["articles"])
+        # Places and companies: the event's current ones plus the markers in the article text
+        # ("loc:US-CA", "co:Nvidia"), as a model keeping the complete list would.
+        content = " ".join(a["article_content"] for a in payload["articles"])
+        locations = {(loc["country_code"], loc["subdivision_code"]): loc
+                     for loc in payload["event"].get("current_locations") or []}
+        for code in LOC_MARKER.findall(content):
+            country, _, sub = code.partition("-")
+            key = (country, code if sub else None)
+            locations.setdefault(key, {"country_code": key[0], "subdivision_code": key[1], "name": code})
+        locations = list(locations.values())
+        companies = [{"name": c["name"]} for c in payload["event"].get("current_companies") or []]
+        for name in COMPANY_MARKER.findall(content):
+            if name not in {c["name"] for c in companies}:
+                companies.append({"name": name, "aliases": [f"{name} Inc."]})
         return {
             "event_title": _titled(topic),
             "summary": f"{topic.capitalize()} summary from {n} article(s).",
             "confidence_score": 0.8,
             "importance_score": 0.6,
+            "locations": locations,
+            "companies": companies,
         }
 
     if schema is EventKeywordMatchingAgentResult:

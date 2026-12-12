@@ -29,9 +29,10 @@ class TellMeClient:
 
     def list_events(self, limit: int = 20, offset: int = 0, since: Optional[str] = None,
                     until: Optional[str] = None, keyword: Optional[str] = None,
-                    min_importance: Optional[float] = None) -> list[dict]:
+                    min_importance: Optional[float] = None, location: Optional[str] = None,
+                    company: Optional[str] = None) -> list[dict]:
         params = {"limit": limit, "offset": offset, "since": since, "until": until, "keyword": keyword,
-                  "min_importance": min_importance}
+                  "min_importance": min_importance, "location": location, "company": company}
         return self._request("GET", "/v1/events", params={k: v for k, v in params.items() if v is not None})["events"]
 
     def get_event(self, event_id: str) -> dict:
@@ -39,6 +40,12 @@ class TellMeClient:
 
     def list_keywords(self, used: bool = True) -> list[dict]:
         return self._request("GET", "/v1/keywords", params={"used": used})
+
+    def list_locations(self, used: bool = True) -> list[dict]:
+        return self._request("GET", "/v1/locations", params={"used": used})
+
+    def list_companies(self, used: bool = True) -> list[dict]:
+        return self._request("GET", "/v1/companies", params={"used": used, "limit": 1000})
 
     def submit_job(self, query_list: list[str], time_range: str, language: str) -> dict:
         return self._request("POST", "/v1/jobs",

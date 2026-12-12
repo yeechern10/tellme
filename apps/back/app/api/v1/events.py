@@ -11,7 +11,9 @@ from ...schemas import (EventRequest, EventResponse, StoredEventResponse, Stored
                         build_event_response, stored_event_show)  # EventResponse, build_event_response re-exported
 from ..deps import get_settings
 from ...core.pipeline import article_event_pipeline
-from ...db.retrieve import get_stored_event, list_recent_events
+from ...db.insert_record import find_company
+from ...db.retrieve import get_locations, get_stored_event, list_recent_events
+from ...domain import Company
 from ...packages import get_logger
 
 router = APIRouter()
@@ -63,12 +65,39 @@ def list_events(
     until: Optional[datetime] = Query(None, description="Only events last published at or before this time"),
     keyword: Optional[str] = Query(None, description="A keyword source_id (GET /v1/keywords); includes the keywords below it"),
     min_importance: Optional[float] = Query(None, ge=0, le=1, description="Only events at least this important"),
+    location: Optional[str] = Query(None, description="An ISO code (GET /v1/locations); a country includes its "
+                                                      "subdivisions"),
+    company: Optional[str] = Query(None, description="A company name or alias (GET /v1/companies)"),
 ) -> StoredEventResponse:
-    """Stored events, newest first, in the build response's shape plus each event's id."""
+    """Stored events, newest first, in the build response's shape plus each event's id, locations and companies.
+    An unknown location code or company name is a 422; a known one with no events gives an empty list."""
     with request.app.state.db.connection() as conn:
-        events = list_recent_events(conn.cursor(row_factory=dict_row), limit=limit, since=since, until=until,
-                                    keyword=keyword, min_importance=min_importance, offset=offset)
+        cursor = conn.cursor(row_factory=dict_row)
+        location_code = resolve_location_code(cursor, location) if location else None
+        company_id = resolve_company(cursor, company).id if company else None
+        events = list_recent_events(cursor, limit=limit, since=since, until=until, keyword=keyword,
+                                    min_importance=min_importance, offset=offset, location=location_code,
+                                    company_id=company_id)
     return StoredEventResponse(events=[stored_event_show(e) for e in events])
+
+
+def resolve_location_code(cursor, code: str) -> str:
+    """The stored location code for `code` (case-insensitive), else a 422."""
+    normalized = code.strip().upper()
+    if normalized not in get_locations(cursor, [normalized]):
+        raise HTTPException(status_code=422, detail=f"unknown location code {code!r}; see GET /v1/locations")
+    return normalized
+
+
+def resolve_company(cursor, name: str) -> Company:
+    """The company `name` names (normalized name, then alias), else a 422."""
+    try:
+        company = find_company(cursor, name)
+    except LookupError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    if company is None:
+        raise HTTPException(status_code=422, detail=f"unknown company {name!r}; see GET /v1/companies")
+    return company
 
 
 @router.get("/events/{event_id}", response_model=StoredEventShow)

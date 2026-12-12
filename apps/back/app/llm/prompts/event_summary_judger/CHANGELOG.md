@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.1.0] - 2026-12-12
+
+### Added
+
+- Judge the agent's `locations` and `companies` lists (event summary agent v1.1.0) along with the summary and scores. Scores are not comparable with v3.0.0.
+
 ## [3.0.0] - 2024-12-03
 
 ### Changed

@@ -8,7 +8,9 @@ pytestmark = pytest.mark.db
 EXPECTED_TABLES = {
     "users", "keywords", "user_keywords", "articles", "events", "user_article_interactions",
     "user_event_interactions", "event_article_relationships", "event_keyword_relationships", "sessions",
-    "schema_migrations",
+    "schema_migrations", "build_jobs",
+    # 004
+    "locations", "companies", "event_locations", "event_companies", "user_locations", "user_companies",
 }
 
 
