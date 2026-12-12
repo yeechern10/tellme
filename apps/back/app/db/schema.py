@@ -20,6 +20,7 @@ TABLE_NAMES = {
     "chat_refs": "chat_refs",
     "build_jobs": "build_jobs",
     "digest_runs": "digest_runs",
+    "digest_run_users": "digest_run_users",
     "event_deliveries": "event_deliveries",
 }
 

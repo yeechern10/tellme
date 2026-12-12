@@ -14,6 +14,8 @@ EXPECTED_TABLES = {
     "locations", "companies", "event_locations", "event_companies", "user_locations", "user_companies",
     # 006
     "user_topic_interest", "chat_conversations", "chat_messages", "chat_refs", "digest_runs", "event_deliveries",
+    # 007
+    "digest_run_users",
 }
 
 

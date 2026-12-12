@@ -67,19 +67,25 @@ def user(app_db, name, email=None, follows_nvidia=False, learned_texas=False):
 def new_run(app_db):
     with app_db.connect() as conn:
         return conn.execute("INSERT INTO digest_runs (build_status, delivery_status) VALUES ('succeeded', "
-                            "'running') RETURNING id").fetchone()[0]
+                            "'succeeded') RETURNING id").fetchone()[0]
 
 
 def deliver(app_db, mailer):
     return digest.deliver_digest(DirectDatabase(), SETTINGS, new_run(app_db), mailer, LOG)
 
 
-def test_digest_queries_merge_users(app_db, world):
-    user(app_db, "ana", follows_nvidia=True, learned_texas=True)
-    user(app_db, "bob", follows_nvidia=True)
-    user(app_db, "cyd")  # no topics: contributes nothing
+def test_each_user_gets_their_own_queries_follows_first(app_db, world):
+    ana = user(app_db, "ana", follows_nvidia=True, learned_texas=True)
+    bob = user(app_db, "bob", learned_texas=True)
+    cyd = user(app_db, "cyd")  # no topics: no build
     with app_db.connect() as conn:
-        assert digest.digest_queries(conn.cursor(row_factory=dict_row), SETTINGS) == ["Nvidia", "Texas, United States"]
+        add_signals(conn.cursor(), ana, [("location", "US-TX")], 10.0, 30)  # a strong learned topic
+        cursor = conn.cursor(row_factory=dict_row)
+        assert digest.user_digest_queries(cursor, SETTINGS, ana) == ["Nvidia", "Texas, United States"]
+        assert digest.user_digest_queries(cursor, SETTINGS, bob) == ["Texas, United States"]
+        assert digest.user_digest_queries(cursor, SETTINGS, cyd) == []
+        one = Settings(_env_file=None, DIGEST_MAX_QUERIES=1)
+        assert digest.user_digest_queries(cursor, one, ana) == ["Nvidia"]  # a follow is never pushed out
 
 
 def test_delivery_never_repeats(app_db, world):
@@ -131,7 +137,12 @@ def api(app_db, monkeypatch):
     app = FastAPI()
     app.include_router(api_router)
     app.state.db = DirectDatabase()
-    runner = JobRunner(JobStore(app.state.db), lambda request, tasks: BuildResult(events=[], failed_events=[]), LOG)
+    def build(request, tasks):
+        if any("Texas" in q for q in request.query_list):
+            raise RuntimeError("search down")
+        return BuildResult(events=[], failed_events=[])
+
+    runner = JobRunner(JobStore(app.state.db), build, LOG)
     runner.on_finished.append(digest.digest_job_followup(app.state.db, settings, lambda: mailer, LOG))
     app.state.jobs = runner
     app.dependency_overrides[get_settings] = lambda: settings
@@ -149,17 +160,24 @@ def wait_done(client, digest_id, headers):
     raise AssertionError("digest did not finish")
 
 
-def test_digest_route_runs_build_then_delivery(api, app_db, world):
+def test_digest_route_runs_one_build_per_user_then_delivers(api, app_db, world):
     client, mailer = api
     user(app_db, "ana", "ana@x.com", follows_nvidia=True)
+    user(app_db, "bob", "bob@x.com", follows_nvidia=True)  # same topics as ana: shares her build
+    user(app_db, "cyd", "cyd@x.com", learned_texas=True)  # its build fails
     h = {"Authorization": "Bearer secret-token"}
     assert client.post("/v1/digests:run").status_code == 401
     assert client.post("/v1/digests:run", headers={"Authorization": "Bearer nope"}).status_code == 401
     started = client.post("/v1/digests:run", headers=h)
-    assert started.status_code == 202 and started.json()["job_id"]
+    assert started.status_code == 202
     done = wait_done(client, started.json()["digest_id"], h)
-    assert (done["status"], done["build_status"], done["delivery_status"]) == ("succeeded", "succeeded", "succeeded")
-    assert (done["emails_sent"], done["queries"]) == (1, ["Nvidia"]) and len(mailer.sent) == 1
+    assert (done["status"], done["build_status"], done["delivery_status"]) == ("failed", "partial", "succeeded")
+    assert (done["users_count"], done["emails_sent"]) == (3, 2)
+    builds = {b["queries"][0]: b for b in done["builds"]}
+    assert set(builds) == {"Nvidia", "Texas, United States"}
+    assert len({b["job_id"] for b in done["builds"]}) == 2  # ana and bob share one job
+    assert builds["Texas, United States"]["build_status"] == "failed"
+    assert sorted(to for to, _, _ in mailer.sent) == ["ana@x.com", "bob@x.com"]
 
 
 def test_repeated_post_reuses_the_active_run(api, app_db, world):
@@ -173,7 +191,7 @@ def test_repeated_post_reuses_the_active_run(api, app_db, world):
 def test_no_topics_skips_the_build(api, app_db):
     client, _ = api
     body = client.post("/v1/digests:run", headers={"Authorization": "Bearer secret-token"}).json()
-    assert body["job_id"] is None and body["status"] == "succeeded"
+    assert body["builds"] == [] and body["status"] == "succeeded" and body["build_status"] == "skipped"
 
 
 def test_digest_routes_need_the_token_setting(app_db):
@@ -188,7 +206,11 @@ def test_digest_routes_need_the_token_setting(app_db):
 def test_runs_left_active_by_a_restart_are_closed(app_db):
     with app_db.connect() as conn:
         building = conn.execute("INSERT INTO digest_runs DEFAULT VALUES RETURNING id").fetchone()[0]
+        uid = conn.execute("INSERT INTO users (username) VALUES ('ana') RETURNING id").fetchone()[0]
+        conn.execute("INSERT INTO digest_run_users (run_id, user_id) VALUES (%s, %s)", (building, uid))
     assert digest.recover_digest_runs(DirectDatabase()) == 1
+    with app_db.connect() as conn:
+        assert conn.execute("SELECT build_status FROM digest_run_users").fetchone()[0] == "failed"
     run = digest.get_run(DirectDatabase(), building)
     assert (run["build_status"], run["delivery_status"]) == ("failed", "skipped") and "interrupted" in run["error"]
     with app_db.connect() as conn:
@@ -199,12 +221,13 @@ def test_runs_left_active_by_a_restart_are_closed(app_db):
                             "OR delivery_status IN ('pending', 'running')").fetchone()[0] == 0
 
 
-def test_a_run_attached_to_a_non_digest_job_still_finishes(app_db, world):
-    user(app_db, "ana", "ana@x.com", follows_nvidia=True)
+def test_a_user_build_deduped_onto_a_non_digest_job_still_finishes(app_db, world):
+    ana = user(app_db, "ana", "ana@x.com", follows_nvidia=True)
     with app_db.connect() as conn:
         job = conn.execute("INSERT INTO build_jobs (request, request_hash, status, source) VALUES ('{}', 'h', "
                            "'succeeded', 'api') RETURNING id").fetchone()[0]
-        run = conn.execute("INSERT INTO digest_runs (job_id) VALUES (%s) RETURNING id", (job,)).fetchone()[0]
+        run = conn.execute("INSERT INTO digest_runs (users_count) VALUES (1) RETURNING id").fetchone()[0]
+        conn.execute("INSERT INTO digest_run_users (run_id, user_id, job_id) VALUES (%s, %s, %s)", (run, ana, job))
     mailer = FakeMailer()
     digest.digest_job_followup(DirectDatabase(), SETTINGS, lambda: mailer, LOG)(
         {"id": job, "status": "succeeded", "source": "api"})

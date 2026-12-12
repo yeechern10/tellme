@@ -1,4 +1,4 @@
-"""Daily digest: ask the TellMe API to run one shared build over every user's top interests, then wait while it
+"""Daily digest: ask the TellMe API to run one build per user over that user's own interests, then wait while it
 emails each user their new events. The API does the work (`POST /v1/digests:run`); this DAG only starts and
 polls it. Needs TELLME_DIGEST_TOKEN (the API's DIGEST_SERVICE_TOKEN)."""
 
@@ -16,7 +16,8 @@ from airflow.providers.standard.operators.python import PythonOperator
 
 DIGEST_URL = os.getenv("TELLME_DIGEST_URL", "http://host.docker.internal:8000/v1/digests")
 POLL_SECONDS = 30
-MAX_WAIT_SECONDS = 2700
+# Builds run one at a time, one per user (users with the same topics share one): allow for several.
+MAX_WAIT_SECONDS = int(os.getenv("TELLME_DIGEST_MAX_WAIT_SECONDS", "10800"))
 
 
 def _call(method: str, url: str) -> dict:
@@ -37,7 +38,7 @@ def _call(method: str, url: str) -> dict:
 
 def start_digest() -> str:
     run = _call("POST", f"{DIGEST_URL}:run")
-    logging.info("Digest run %s: %s, queries %s", run["digest_id"], run["status"], run.get("queries"))
+    logging.info("Digest run %s: %s, %s users to build", run["digest_id"], run["status"], run.get("users_count"))
     return run["digest_id"]
 
 
@@ -60,12 +61,13 @@ def wait_for_digest(ti) -> dict:
 
 with DAG(
     dag_id="daily_digest",
-    description="One shared build over every user's interests, then each user's email digest.",
+    description="One build per user over their own interests, then each user's email digest.",
     schedule="0 7 * * *",  # an hour after build_events_daily
     start_date=pendulum.datetime(2026, 12, 12, tz="Asia/Kuala_Lumpur"),
     catchup=False,
     tags=["tellme", "digest"],
 ) as dag:
     start = PythonOperator(task_id="start_digest", python_callable=start_digest)
-    wait = PythonOperator(task_id="wait_for_digest", python_callable=wait_for_digest)
+    wait = PythonOperator(task_id="wait_for_digest", python_callable=wait_for_digest,
+                          execution_timeout=pendulum.duration(seconds=MAX_WAIT_SECONDS + 600))
     start >> wait
