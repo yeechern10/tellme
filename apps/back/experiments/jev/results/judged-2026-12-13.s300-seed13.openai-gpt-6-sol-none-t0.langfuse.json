@@ -1,0 +1,12 @@
+{
+  "langfuse_dataset": "jev-judger/judged-2026-12-13",
+  "experiment_name": "jev judger agreement",
+  "run_name": "openai-gpt-6-sol-none-t0 | s300-seed13",
+  "experiment_id": "c8f52884e22bb982a208dbcb52b4e487",
+  "metadata": {
+    "judge": "openai-gpt-6-sol-none-t0",
+    "sample": "s300-seed13",
+    "dataset": "judged-2026-12-13"
+  },
+  "experiment_url": "http://localhost:3000/project/cmx7u4jfn0009o707xgvvnisq/experiments/results?baseline=c8f52884e22bb982a208dbcb52b4e487"
+}

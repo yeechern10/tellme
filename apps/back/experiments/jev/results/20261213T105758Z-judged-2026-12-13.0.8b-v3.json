@@ -1,0 +1,155 @@
+{
+  "dataset": "judged-2026-12-13",
+  "release": "0.8b-v3",
+  "created": "20261213T105758Z",
+  "groups": {
+    "ALL": {
+      "jev": {
+        "n": 759,
+        "cross_entropy": 1.7296964163830708,
+        "mae": 0.3477104698930433,
+        "spearman": 0.12414873430857923,
+        "level_agreement": 0.24262187088274045,
+        "ece": 0.06400122980421606,
+        "mean_expected_score": 0.5640493723678198,
+        "mean_gemma_score": 0.9060079051383398
+      },
+      "constant": {
+        "n": 759,
+        "cross_entropy": 0.8679698991966174,
+        "mae": 0.0699512047784946,
+        "predicts": 0.906
+      },
+      "latency_s": {
+        "mean": 9.511,
+        "median": 7.456,
+        "max": 79.956
+      },
+      "agent_input_cut": 1
+    },
+    "article_event_grouping_judger v3.0.0": {
+      "jev": {
+        "n": 174,
+        "cross_entropy": 1.7510536970503463,
+        "mae": 0.315455879202693,
+        "spearman": 0.23872058647873634,
+        "level_agreement": 0.15775862068965518,
+        "ece": 0.14327336757792364,
+        "mean_expected_score": 0.5559988040348737,
+        "mean_gemma_score": 0.8679885057471263
+      },
+      "constant": {
+        "n": 174,
+        "cross_entropy": 0.9905022346129921,
+        "mae": 0.0864281939490025,
+        "predicts": 0.868
+      },
+      "latency_s": {
+        "mean": 9.801,
+        "median": 9.039,
+        "max": 24.212
+      },
+      "agent_input_cut": 0
+    },
+    "event_keyword_matching_judger v3.0.0": {
+      "jev": {
+        "n": 186,
+        "cross_entropy": 1.8487434994134924,
+        "mae": 0.3803051862705816,
+        "spearman": 0.2668207651446891,
+        "level_agreement": 0.23091397849462367,
+        "ece": 0.04744239893125507,
+        "mean_expected_score": 0.5077593298584506,
+        "mean_gemma_score": 0.8880645161290323
+      },
+      "constant": {
+        "n": 186,
+        "cross_entropy": 0.886904035271738,
+        "mae": 0.0673083593479015,
+        "predicts": 0.888
+      },
+      "latency_s": {
+        "mean": 5.83,
+        "median": 5.733,
+        "max": 7.532
+      },
+      "agent_input_cut": 0
+    },
+    "event_resolution_judger v3.0.0": {
+      "jev": {
+        "n": 205,
+        "cross_entropy": 1.8047020450022437,
+        "mae": 0.4135587624689167,
+        "spearman": -0.11137397870392339,
+        "level_agreement": 0.22560975609756098,
+        "ece": 0.049996312273986744,
+        "mean_expected_score": 0.5566002882269787,
+        "mean_gemma_score": 0.9518048780487806
+      },
+      "constant": {
+        "n": 205,
+        "cross_entropy": 0.5667230092053579,
+        "mae": 0.06817846519928615,
+        "predicts": 0.952
+      },
+      "latency_s": {
+        "mean": 9.121,
+        "median": 8.203,
+        "max": 28.197
+      },
+      "agent_input_cut": 0
+    },
+    "event_summary_judger v3.0.0": {
+      "jev": {
+        "n": 189,
+        "cross_entropy": 1.505153066908177,
+        "mae": 0.2725849461305674,
+        "spearman": 0.4158594972478683,
+        "level_agreement": 0.355026455026455,
+        "ece": 0.04091858885995119,
+        "mean_expected_score": 0.6361981226525014,
+        "mean_gemma_score": 0.9087830687830687
+      },
+      "constant": {
+        "n": 189,
+        "cross_entropy": 0.725614454174175,
+        "mae": 0.031489599955208454,
+        "predicts": 0.909
+      },
+      "latency_s": {
+        "mean": 13.15,
+        "median": 7.999,
+        "max": 79.956
+      },
+      "agent_input_cut": 1
+    },
+    "uncertain_resolution_judger v1.0.0": {
+      "jev": {
+        "n": 5,
+        "cross_entropy": 1.970419397195099,
+        "mae": 0.3976115792835867,
+        "spearman": 0.05129891760425771,
+        "level_agreement": 0.08000000000000007,
+        "ece": 0.16908844329535677,
+        "mean_expected_score": 0.5163884207164134,
+        "mean_gemma_score": 0.914
+      },
+      "constant": {
+        "n": 5,
+        "cross_entropy": 0.6833149135741661,
+        "mae": 0.03680000000000001,
+        "predicts": 0.914
+      },
+      "latency_s": {
+        "mean": 14.833,
+        "median": 12.674,
+        "max": 23.823
+      },
+      "agent_input_cut": 0
+    }
+  },
+  "errors": {},
+  "predictions": 759,
+  "reruns": 0,
+  "reruns_failed": 0
+}

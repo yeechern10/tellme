@@ -39,12 +39,17 @@ dev = [
     "ruff>=0.17.7",
     "testcontainers[postgres]>=4.15.0",
 ]
+# Offline Jev experiment only (`uv sync --group jev`); not installed in the API image.
+jev = [
+    "jev-style[torch]>=0.6.3",
+]
 
 [project.scripts]
 init-keywords = "app.db.init_keywords_table:main"
 init-locations = "app.db.init_locations_table:main"
 migrate = "app.db.migrate:main"
 baseline = "tools.baseline:main"
+jev-exp = "tools.jev_experiment.cli:main"
 tellme = "app.main:main"
 test-event-api = "tests.smoke_event_api:main"
 
@@ -68,6 +73,7 @@ explicit = true
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [tool.ruff]
 target-version = "py313"

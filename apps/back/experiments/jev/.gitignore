@@ -1,0 +1,3 @@
+# Exported datasets hold agent inputs (article titles and text); keep them local. Results (metrics,
+# per-row probabilities with Langfuse ids, no text) are committed.
+datasets/

@@ -39,6 +39,7 @@ uv run pytest                             # all tests; DB tests start pgvector v
 uv run pytest tests/unit                  # fast tests only, no Docker
 uv run pytest tests/pipeline/test_pipeline_characterization.py::test_second_run_attaches_new_article_to_existing_event
 uv run baseline record|run|compare ...    # reproducible quality/latency baseline; compare = before/after table
+uv run jev-exp export|run|judge|report ...  # offline Jev judger experiment, traced as Langfuse experiments (`uv sync --group jev` first; `judge` with openai/deepseek is PAID; .agent/plans/2026-12-13-jev-experiment.md)
 uv run test-event-api --num 20            # smoke test: POSTs random leaf keywords to a running server (--job: via the job API, logs in with TELLME_USERNAME / TELLME_PASSWORD)
 docker compose up -d                      # pgvector Postgres (init.sql + optional API user on first start) + API container
 docker compose run --rm admin migrate     # migrations / init-keywords in the container, as the admin user

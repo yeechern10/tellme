@@ -52,6 +52,7 @@ Claude stops and asks before any change that would break one of these.
 - Accounts: `tests/unit/test_security.py` (scrypt hashes incl. malformed ones and rehash, token hash, username/password policy, the attempt limiter), `tests/db/test_auth_api.py` (signup/login, legacy accounts not taken over, expired/revoked tokens, fixed expiry, ownership 403s, logout, password change, deletion with a running job, rate limits, which endpoints need a token).
 - `apps/back/tests/smoke_event_api.py` (`uv run test-event-api --num N`): smoke test that POSTs random leaf keywords from the DB to a running server and prints the result. `--job` needs `TELLME_USERNAME` / `TELLME_PASSWORD`.
 - `apps/back/tests/*.ipynb`, `notebook/langfuse.ipynb`: manual exploration.
+- Jev experiment (`apps/back/tools/jev_experiment/`, `uv run jev-exp`): offline, never imported by the API. `export` pulls judged agent calls (agent input, DeepSeek output, gemma `overall_score`) from Langfuse into `experiments/jev/datasets/` (git-ignored); `run` asks the local Jev-Style 0.8B v3 (optional dependency group `jev`, `uv sync --group jev`; not in the API image) a Score question over the rubric's six anchor levels; `judge` re-judges a seeded, step-stratified sample with another LLM judge (reference `openai`/`gpt-6-sol` at effort none, or gemma again for its noise floor) through `llm_judger.judge_agent_output`; `report` prints agreement with gemma and with the reference judge. Every run except `--fake` is traced: rows are items of the Langfuse dataset `jev-judger/<dataset>` (linked to the original traces) and each run is a Langfuse experiment with a deterministic id (resumes join it; failed rows retry); `report` posts aggregates as experiment-level scores. The pipeline's `overall_score` scores are never written. Local records: `experiments/jev/results/<dataset>.<sample>.<run>.jsonl`. Tests: `tests/unit/test_jev_*.py` (fake backend and fake Langfuse; no jev-style needed).
 - Agent quality is measured by the background LLM judgers (Langfuse score `overall_score`) and by retry counts (`total_attempts`). `uv run baseline` (`apps/back/tools/baseline.py`) replays a recorded search/fetch sample with live LLMs into a throwaway `tellme_baseline` DB and writes metrics to `apps/back/baselines/results/`; `uv run baseline compare <before.json> <after.json>` prints them side by side (since Phase 4 the summary and keyword stage times are summed over event threads, not wall time; total latency is wall time) and stars changes outside the before run range; samples stay local (`baselines/samples/`, git-ignored).
 
 ## Current baselines
@@ -72,6 +73,20 @@ Baseline B0: 2026-12-11, commit `8fe766a` (pipeline code equal to `main` `ab6a23
 | Tokens per run (in / out) | grouping 4,084 / 1,094; resolution 14,766 / 889; summary 22,417 / 1,739; keywords 5,299 / 1,021 | B0 |
 | Failure rate | 0 of 3 runs, 0 judger failures | B0 |
 | Live `/v1/events:build` latency for the DAG's request | not measured: live search results vary. Recording the sample's search + fetch alone took ~9 min. | |
+
+### Jev judger experiment (2026-12-13)
+
+Dataset `judged-2026-12-13`: 850 judged agent calls exported from Langfuse (agents `deepseek-flash`; judgers `gemma4:e4b` at temperature 1.0; grouping/keyword/summary judgers v3.0.0, resolution v3.0.0, uncertain v1.0.0). Jev = local Jev-Style 0.8B v3 (CPU, ~9.5 s per call). Reference = `openai`/`gpt-6-sol`, effort none, temperature 0, on a seeded (13), step-stratified sample of 300. Result file: `apps/back/experiments/jev/results/20261213T150439Z-judged-2026-12-13.0.8b-v3.json`; Langfuse dataset `jev-judger/judged-2026-12-13`, experiments `jev-style 0.8b-v3 | s300-seed13` and `openai-gpt-6-sol-none-t0 | s300-seed13`.
+
+| On the 300-row sample, vs GPT-6 Sol | All | Grouping | Keywords | Resolution | Summary |
+|---|---|---|---|---|---|
+| Mean score: GPT / gemma | 0.757 / 0.907 | 0.544 / 0.882 | 0.811 / 0.875 | 0.857 / 0.957 | 0.815 / 0.914 |
+| gemma: MAE / Spearman | 0.172 / 0.50 | 0.348 / 0.31 | 0.125 / 0.31 | 0.113 / 0.47 | 0.103 / -0.04 |
+| Jev: MAE / Spearman | 0.283 / -0.16 | 0.240 / 0.08 | 0.321 / -0.25 | 0.381 / -0.17 | 0.192 / -0.14 |
+| Constant (GPT's mean): MAE | 0.178 | 0.222 | 0.098 | 0.176 | 0.053 |
+| Cross-entropy: Jev / constant | 1.754 / 1.414 | 1.852 / 1.587 | 1.909 / 1.087 | 1.867 / 1.092 | 1.390 / 0.793 |
+
+Against gemma on 759 of 850 rows: Jev MAE 0.348 against the constant's 0.070, Spearman 0.12, mean expected score 0.56 against gemma's 0.91. Uncertain resolution has only 5 rows.
 
 ### Eval history
 

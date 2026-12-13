@@ -64,6 +64,48 @@ def parse_single_score(output: str) -> float:
     return score
 
 
+def judge_agent_output(llm_client, judger_name: str, judger_prompt_version: str, agent_input: str, agent_output: str,
+                       context_tokens: int, max_retries: int, callback_handler=None, traced: bool = False,
+                       trace_id: str = "", logger=None) -> tuple[float, int, bool] | None:
+    """Ask a judger for one agent call: (score, attempts, agent_input_was_cut), or None when the agent output alone
+    does not fit `context_tokens`. `llm_client` answers with raw text (see `score_agent_output`). Raises when the
+    judger never gives a valid score. `traced` runs the retry loop as a Langfuse span (offline experiments); the
+    background judgers don't."""
+    prompt = get_prompt(judger_name, version=judger_prompt_version)
+    fitted = fit_agent_input(agent_input, agent_output, prompt, context_tokens)
+    if fitted is None:
+        if logger:
+            logger.warning(f"{judger_name}: the agent output alone exceeds the judger's {context_tokens}-token "
+                           f"context; not judged (trace {trace_id}).")
+        return None
+    if fitted is not agent_input and logger:
+        logger.info(f"{judger_name}: agent input shortened from {len(agent_input)} to {len(fitted)} characters "
+                    f"to fit the judger's context.")
+    content = f"""
+agent_input:
+{fitted}
+
+agent_output:
+{agent_output}
+"""
+    invoke = invoke_with_retries if traced else invoke_with_retries.__wrapped__
+    score, attempts = invoke(
+        llm_client=llm_client,
+        messages=[SystemMessage(content=prompt), HumanMessage(content=content)],
+        parse_fn=parse_single_score,
+        max_retries=max_retries,
+        callback_handler=callback_handler,
+        logger=logger,
+    )
+    return score, attempts, fitted is not agent_input
+
+
+def raw_text_client(llm_client):
+    """`llm_client` wrapped to keep the retry helper's include_raw response shape without asking the provider for a
+    schema or tool call."""
+    return llm_client | RunnableLambda(lambda raw: {"raw": raw, "parsed": None, "parsing_error": None})
+
+
 def score_agent_output(
     agent_input: str,
     agent_output: str,
@@ -98,41 +140,15 @@ def score_agent_output(
         logger=logger,
     )
 
-    # Keep the retry helper's include_raw response shape without asking the
-    # provider for a schema or tool call.
-    llm_client = llm_client | RunnableLambda(
-        lambda raw: {"raw": raw, "parsed": None, "parsing_error": None}
-    )
-    prompt = get_prompt(judger_name, version=judger_prompt_version)
+    llm_client = raw_text_client(llm_client)
     context_tokens = get_model_context_window_size(judger_model_name, judger_model_source, logger,
                                                    num_ctx=judger_num_ctx)
-    fitted = fit_agent_input(agent_input, agent_output, prompt, context_tokens)
-    if fitted is None:
-        if logger:
-            logger.warning(f"{judger_name}: the agent output alone exceeds the judger's {context_tokens}-token "
-                           f"context; not judged (trace {trace_id}).")
-        return
-    if fitted is not agent_input and logger:
-        logger.info(f"{judger_name}: agent input shortened from {len(agent_input)} to {len(fitted)} characters "
-                    f"to fit the judger's context.")
-    agent_input = fitted
-    content = f"""
-agent_input:
-{agent_input}
-
-agent_output:
-{agent_output}
-"""
-
     try:
-        score, attempts = invoke_with_retries.__wrapped__(
-            llm_client=llm_client,
-            messages=[SystemMessage(content=prompt), HumanMessage(content=content)],
-            parse_fn=parse_single_score,
-            max_retries=max_retries,
-            callback_handler=None,
-            logger=logger,
-        )
+        judged = judge_agent_output(llm_client, judger_name, judger_prompt_version, agent_input, agent_output,
+                                    context_tokens, max_retries, trace_id=trace_id, logger=logger)
+        if judged is None:
+            return
+        score, attempts, _ = judged
 
         get_client().create_score(
             trace_id=trace_id,
