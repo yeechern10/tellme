@@ -52,6 +52,7 @@ Claude stops and asks before any change that would break one of these.
 - Accounts: `tests/unit/test_security.py` (scrypt hashes incl. malformed ones and rehash, token hash, username/password policy, the attempt limiter), `tests/db/test_auth_api.py` (signup/login, legacy accounts not taken over, expired/revoked tokens, fixed expiry, ownership 403s, logout, password change, deletion with a running job, rate limits, which endpoints need a token).
 - `apps/back/tests/smoke_event_api.py` (`uv run test-event-api --num N`): smoke test that POSTs random leaf keywords from the DB to a running server and prints the result. `--job` needs `TELLME_USERNAME` / `TELLME_PASSWORD`.
 - `apps/back/tests/*.ipynb`, `notebook/langfuse.ipynb`: manual exploration.
+- Baseline Langfuse recording: `tests/unit/test_baseline_langfuse.py` (fake Langfuse client: dataset sync idempotent, run metadata and scores, no secrets in metadata, early failure without keys/server, `--no-langfuse`), `tests/db/test_baseline_outcomes.py` (per-article outcome query).
 - Agent quality is measured by the background LLM judgers (Langfuse score `overall_score`) and by retry counts (`total_attempts`). `uv run baseline` (`apps/back/tools/baseline.py`) replays a recorded search/fetch sample with live LLMs into a throwaway `tellme_baseline` DB and writes metrics to `apps/back/baselines/results/`; `uv run baseline compare <before.json> <after.json>` prints them side by side (since Phase 4 the summary and keyword stage times are summed over event threads, not wall time; total latency is wall time) and stars changes outside the before run range; samples stay local (`baselines/samples/`, git-ignored).
 
 ## Current baselines
@@ -122,3 +123,15 @@ Notes on comparability:
 - **Grouping varies a lot between runs at the same settings (B3).** One run made 3 groups and left 16 articles uncertain, the others 12–14 groups and 4 uncertain. More groups make resolution (one call per group, sequential by design) slower (up to 20 s) and costlier (resolution input 9k–36k tokens per run). Event counts end up similar (11–13) because the uncertain step catches what grouping leaves. A lower grouping temperature, or judging grouping consistency over repeated runs, would address this; not tried.
 - **The uncertain-call fix is not visible in counts:** events per run 11.7 against 12.0, inside noise.
 - **Not measured:** live `/v1/events:build` latency (search results vary; recording the sample's search + fetch one page at a time took ~9 min, now parallel).
+
+## Experiment tracking
+
+- Tracker: Langfuse. Env: LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL (default jp.cloud.langfuse.com), LANGFUSE_TRACING_ENABLED (`apps/back/app/core/config.py`); client in `app/packages/observability.py`.
+- Pipeline runs are traced to Langfuse, with judger scores per agent call.
+- Baselines: `uv run baseline run` replays a sample through the live pipeline (traced in Langfuse), writes the local `apps/back/baselines/results/*.json` and also records the run as a Langfuse experiment (`tools/baseline_langfuse.py`):
+  - Dataset `baseline/<sample>`: one item per sample article (deterministic id from sample + link; syncing again adds only missing items; article text is not uploaded).
+  - One dataset run per pipeline run, `<sample>/<UTC timestamp>/<git short sha>[-dirty]/run-<i>`, plus `.../mean` for the means. Item outputs say what the pipeline did with each article (events it joined, discarded); run scores are the numbers the summary table reports (latency, per-event latency, events, tokens, attempts, judger means, failures), with deterministic score ids.
+  - Run metadata: sample name and sha256, git SHA and dirty flag, local result file path, agent/judger source, model and prompt version per step, and a fixed list of settings (`METADATA_SETTINGS`; never keys).
+  - Langfuse keys, tracing and the server are checked before the embedding model loads and the replay starts; if they are missing or unreachable the command stops with a message. `--no-langfuse` is the only way to skip recording (traces and judger scores still go to Langfuse). If recording fails after the replay, the local result file is already written and the command says so.
+  - `baseline compare` reads only the local JSON and is unchanged. Run URLs/ids are not stored in the JSON.
+- Jev experiment (`tools/jev_experiment/`, on the `try-jev` branch) uses the same Langfuse datasets + experiment pattern.

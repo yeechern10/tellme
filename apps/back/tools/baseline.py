@@ -8,7 +8,10 @@
       Replays the sample through the real pipeline with live LLMs, the real embedding model and Langfuse.
       Each run gets a freshly rebuilt `tellme_baseline` database (init.sql + migrations + keywords copied
       from the main DB), so every run starts from the same state. Judgers run after each pipeline run.
-      Writes baselines/results/<timestamp>-<sample>.json and prints a summary table.
+      Writes baselines/results/<timestamp>-<sample>.json and prints a summary table, and records the run in
+      Langfuse as an experiment (dataset `baseline/<sample>`, one dataset run per run plus a `mean` run, with the
+      summary metrics as scores). Langfuse must be configured and reachable, checked before the replay starts;
+      --no-langfuse skips the experiment (the traces and judger scores still go to Langfuse).
 
   uv run baseline compare baselines/results/<before>.json baselines/results/<after>.json
       Side-by-side means and ranges for latency, tokens, attempts and judger scores, plus config changes.
@@ -33,6 +36,7 @@ from pathlib import Path
 from unittest import mock
 
 from app.core.paths import ROOT_DIR
+from tools import baseline_langfuse
 
 BASELINES_DIR = ROOT_DIR / "baselines"
 SAMPLES_DIR = BASELINES_DIR / "samples"
@@ -445,7 +449,8 @@ def compare_results(before: dict, after: dict) -> str:
     return "\n".join(out)
 
 
-def run_baseline(sample_name: str, runs: int) -> Path:
+def run_baseline(sample_name: str, runs: int, use_langfuse: bool = True) -> Path:
+    import psycopg
     from langchain_huggingface import HuggingFaceEmbeddings
     from langfuse import get_client
 
@@ -460,7 +465,11 @@ def run_baseline(sample_name: str, runs: int) -> Path:
     sample = json.loads(path.read_text(encoding="utf-8"))
     settings = config.settings
     logger = get_logger("baseline")
-    init_langfuse()
+    lf = None
+    if use_langfuse:  # before the embedding model loads and the replay spends money
+        lf = baseline_langfuse.preflight(settings, init_langfuse)
+    else:
+        init_langfuse()
     embedding_model = HuggingFaceEmbeddings(
         model_name=settings.EMBEDDING_MODEL,
         encode_kwargs={"normalize_embeddings": True, "batch_size": settings.EMBEDDING_BATCH_SIZE},
@@ -469,6 +478,8 @@ def run_baseline(sample_name: str, runs: int) -> Path:
     source_conninfo = settings.pg_connection_string
 
     all_runs = []
+    outcomes = []
+    links = [r["link"] for r in sample["results"]]
     original_db = settings.POSTGRES_DB
     try:
         for i in range(1, runs + 1):
@@ -476,13 +487,17 @@ def run_baseline(sample_name: str, runs: int) -> Path:
             settings.POSTGRES_DB = BASELINE_DB  # connect_to_postgres() reads the global settings
             print(f"Run {i}/{runs} ...", flush=True)
             all_runs.append(run_once(sample, settings, embedding_model, tokenizer, logger))
+            if lf:  # read before the next run rebuilds the database
+                with psycopg.connect(settings.pg_connection_string) as conn:
+                    outcomes.append(baseline_langfuse.article_outcomes(conn, links))
             settings.POSTGRES_DB = original_db
     finally:
         settings.POSTGRES_DB = original_db
         get_client().flush()
 
+    now = datetime.now(UTC)
     result = {
-        "measured_at": datetime.now(UTC).isoformat(),
+        "measured_at": now.isoformat(),
         "sample": {"name": sample_name, "sha256": file_sha256(path), "recorded_at": sample["recorded_at"],
                    "query_list": sample["query_list"], "time_range": sample["time_range"],
                    "articles": len(sample["results"]),
@@ -492,10 +507,20 @@ def run_baseline(sample_name: str, runs: int) -> Path:
         "runs": [{**asdict(r)} for r in all_runs],
     }
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    out = RESULTS_DIR / f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{sample_name}.json"
+    stamp = f"{now:%Y%m%dT%H%M%SZ}"
+    out = RESULTS_DIR / f"{stamp}-{sample_name}.json"
     out.write_text(json.dumps(result, indent=2, default=str), encoding="utf-8")
     print_summary(result)
     print(f"\nWrote {out}")
+    if lf:
+        try:
+            recorded = baseline_langfuse.record_baseline(
+                lf, sample_name=sample_name, sample=sample, result=result, runs=all_runs, outcomes=outcomes,
+                settings=settings, result_file=str(out), stamp=stamp)
+        except Exception as exc:
+            raise SystemExit(f"Recording the experiment in Langfuse failed after the replay: "
+                             f"{type(exc).__name__}: {exc}\nThe local result {out} was written.") from exc
+        print(f"Recorded {len(recorded)} Langfuse run(s) in dataset {baseline_langfuse.dataset_name(sample_name)}")
     return out
 
 
@@ -510,6 +535,9 @@ def main() -> None:
     run = sub.add_parser("run", help="replay a sample through the pipeline with live LLMs")
     run.add_argument("--sample", required=True)
     run.add_argument("--runs", type=int, default=3)
+    run.add_argument("--no-langfuse", action="store_true",
+                     help="do not record the run as a Langfuse experiment (default: record it, and fail early "
+                          "if Langfuse is not configured or reachable)")
     cmp = sub.add_parser("compare", help="compare two result files (before, after)")
     cmp.add_argument("before", type=Path)
     cmp.add_argument("after", type=Path)
@@ -524,7 +552,7 @@ def main() -> None:
         with_content = sum(1 for r in sample["results"] if r["content"])
         print(f"Recorded {len(sample['results'])} articles ({with_content} with content) to {path}")
     else:
-        run_baseline(args.sample, args.runs)
+        run_baseline(args.sample, args.runs, use_langfuse=not args.no_langfuse)
 
 
 if __name__ == "__main__":
